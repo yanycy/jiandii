@@ -12,7 +12,11 @@ const grab = name => {
 };
 
 const helpers = grab('PAGE_HELPERS');
-const targets = ['SCAN_JS', 'READ_CONV_JS', 'BATCH_RESET_JS', 'BATCH_LIST_JS', 'BATCH_SEND_JS'];
+const targets = [
+  'SCAN_JS', 'READ_CONV_JS',
+  'BATCH_RESET_JS', 'BATCH_STEP_JS', 'BATCH_RESULT_JS',
+  'INPUT_INFO_JS', 'RESUME_BTN_JS', 'RESUME_STATE_JS', 'DIAG_JS',
+];
 let bad = 0;
 for (const name of targets) {
   let raw;
