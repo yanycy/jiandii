@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>scan-js 测试页</title>
+<style>
+  body{margin:0;font:13px/1.6 sans-serif;background:#14181d;color:#ddd}
+  .broadcast{height:20px}
+  .user-list{width:320px}
+  .user-filter-tabs{display:flex;gap:18px;padding:8px 10px;border-bottom:1px solid #333}
+  .user-filter-tabs .tab-item{color:#8b949e;font-weight:400}
+  .user-filter-tabs .tab-item.active{font-weight:600;color:#3ddc97}
+  .user-list-content{height:420px;overflow:auto}
+  ul{margin:0;padding:0;list-style:none}
+  li{display:flex;gap:10px;padding:10px;border-bottom:1px solid #222;height:60px;box-sizing:border-box}
+  li .figure{position:relative;width:40px;height:40px;background:#333;border-radius:50%}
+  li img{width:40px;height:40px;display:block}
+  li .notice-badge{position:absolute;right:-1px;top:-1px;width:8px;height:8px;border-radius:50%;background:#f2544b}
+  li .notice-badge.hidden{display:none}
+  li .text{flex:1;min-width:0}
+  li .name-text{display:block;font-weight:600}
+  li .last-msg-text{display:block;color:#8b949e;font-size:12px}
+  li .greet-flag{font-size:10px;color:#3ddc97}
+</style>
+</head>
+<body>
+<div class="broadcast"><span id="bc"></span></div>
+
+<div class="chat-user-list">
+  <div class="user-filter-tabs" id="tabs">
+    <span class="tab-item active" data-t="all">全部</span>
+    <span class="tab-item" data-t="unread">未读</span>
+    <span class="tab-item" data-t="new">新招呼</span>
+  </div>
+  <div class="user-list">
+    <div class="user-list-content">
+      <ul role="group" id="list">
+        <li role="listitem">
+          <div class="figure"><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><i class="notice-badge hidden" id="b1"></i></div>
+          <div class="text"><em class="greet-flag">新招呼</em><span class="name-text">伦女士</span><span class="time">08:45</span><span class="last-msg-text">[随时联系]</span></div>
+        </li>
+        <li role="listitem">
+          <div class="figure"><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><i class="notice-badge" id="b2"></i></div>
+          <div class="text"><span class="name-text">吕女士</span><span class="time">08:52</span><span class="last-msg-text">上班时间 9:00~18:00</span></div>
+        </li>
+        <li role="listitem">
+          <div class="figure"><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><i class="notice-badge hidden" id="b3"></i></div>
+          <div class="text"><span class="name-text">夏先生</span><span class="time">08:49</span><span class="last-msg-text">好的，理解，谢谢您的回复</span></div>
+        </li>
+      </ul>
+    </div>
+  </div>
+</div>
+</body>
+</html>
