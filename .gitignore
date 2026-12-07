@@ -39,3 +39,15 @@ _build/
 投递工具/
 .workbuddy/
 _eb_dist/
+
+# 历史调试产物（智联校招实验脚本 + 页面截图，与简递产品无关，仅本地留存）
+/apply.mjs
+/ev.mjs
+/fixRunner.mjs
+/goPage.mjs
+/runner.mjs
+/js_cert.js
+/runPages.sh
+/js/
+/shot*.png
+/s_*.png
