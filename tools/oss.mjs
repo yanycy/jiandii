@@ -99,7 +99,7 @@ export function publicUrl(cfg, key) {
 
 // ------------------------------------------------------------------ 签名
 /** 构造 V4 Authorization（算法与 ali-oss 的 signUtils 一致） */
-export function signV4({ method, key, bucket, region, accessKeyId, accessKeySecret, headers }) {
+export function signV4({ method, key, bucket, region, accessKeyId, accessKeySecret, headers, query = null }) {
   const date = headers['x-oss-date'];
   const onlyDate = date.split('T')[0];
   const scope = `${onlyDate}/${region}/oss/aliyun_v4_request`;
@@ -110,6 +110,20 @@ export function signV4({ method, key, bucket, region, accessKeyId, accessKeySecr
   // Canonical URI
   const canonicalUri = encodeString(`/${bucket}/${key || ''}`).replace(/%2F/g, '/');
 
+  // Canonical Query String：子资源（uploads / partNumber / uploadId）按 key 排序。
+  // 空值子资源（如 ?uploads）在规范串里只写 key、不带等号，否则 OSS 判签名不匹配。
+  let canonicalQuery = '';
+  if (query) {
+    const pairs = (typeof query === 'string'
+      ? query.split('&').filter(Boolean).map(s => s.split('='))
+      : Object.entries(query).map(([k, v]) => [k, v == null ? '' : String(v)]));
+    canonicalQuery = pairs
+      .map(([k, v]) => [encodeString(k), encodeString(v)])
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+      .map(([k, v]) => (v === '' ? k : `${k}=${v}`))
+      .join('&');
+  }
+
   // Canonical Headers：content-type / content-md5 / 所有 x-oss-*
   const names = Object.keys(lower)
     .filter(k => k === 'content-type' || k === 'content-md5' || k.startsWith('x-oss-'))
@@ -119,7 +133,7 @@ export function signV4({ method, key, bucket, region, accessKeyId, accessKeySecr
   const canonicalRequest = [
     method.toUpperCase(),
     canonicalUri,
-    '',                                   // Canonical Query String（本次无子资源参数）
+    canonicalQuery,
     canonicalHeaders,
     '',                                   // Additional Headers（未额外指定）
     lower['x-oss-content-sha256'] || 'UNSIGNED-PAYLOAD',
@@ -142,7 +156,7 @@ export function signV4({ method, key, bucket, region, accessKeyId, accessKeySecr
 }
 
 // ------------------------------------------------------------------ HTTP
-function send(urlStr, { method = 'GET', headers = {}, bodyFile = null, bodyBuffer = null, timeout = 120000, onProgress = null }) {
+function send(urlStr, { method = 'GET', headers = {}, bodyFile = null, bodyBuffer = null, bodyRange = null, timeout = 120000, onProgress = null }) {
   return new Promise((resolve, reject) => {
     const url = new URL(urlStr);
     const mod = url.protocol === 'http:' ? http : https;
@@ -170,11 +184,12 @@ function send(urlStr, { method = 'GET', headers = {}, bodyFile = null, bodyBuffe
 
     if (bodyFile) {
       const stat = fs.statSync(bodyFile);
+      const total = bodyRange ? bodyRange.end - bodyRange.start + 1 : stat.size;
       let sent = 0;
-      const rs = fs.createReadStream(bodyFile);
+      const rs = fs.createReadStream(bodyFile, bodyRange || undefined);
       rs.on('data', c => {
         sent += c.length;
-        if (onProgress) onProgress(sent, stat.size);
+        if (onProgress) onProgress(sent, total);
       });
       rs.on('error', e => { req.destroy(e); });
       rs.pipe(req);
@@ -198,7 +213,108 @@ function errText(res) {
  * 上传一个文件
  * @returns {Promise<{key:string, url:string, size:number, status:number}>}
  */
-export async function putFile(cfg, { key, file, contentType = 'application/octet-stream', cacheControl = '', acl = null, onProgress = null, retry = 2 }) {
+export async function putFile(cfg, opts) {
+  // 大文件走分片：单条 PUT 传 100MB 在这类宽带上末尾容易被重置，分片后可逐片重试
+  const { file, forceSimple = false } = opts || {};
+  if (!forceSimple && file && fs.statSync(file).size > 32 * 1024 * 1024) {
+    try {
+      return await putFileMultipart(cfg, opts);
+    } catch (e) {
+      const err = new Error('分片上传失败：' + e.message);
+      err.cause = e;
+      throw err;
+    }
+  }
+  return putFileSimple(cfg, opts);
+}
+
+/** 分片上传：init → 逐片 PUT（单片失败重试）→ complete */
+export async function putFileMultipart(cfg, { key, file, contentType = 'application/octet-stream', cacheControl = '', acl = null, onProgress = null, partSize = 8 * 1024 * 1024, retry = 3 }) {
+  assertConfig(cfg);
+  const size = fs.statSync(file).size;
+  const host = endpointHost(cfg);
+  const objectPath = key.split('/').map(encodeString).join('/');
+  const base = `https://${host}/${objectPath}`;
+  const signed = (method, query, extraHeaders = {}, bodyLength = 0) => {
+    const headers = {
+      'x-oss-date': isoDate(),
+      'x-oss-content-sha256': 'UNSIGNED-PAYLOAD',
+      Host: host,
+      'User-Agent': 'jiandi-release/1.0',
+      ...extraHeaders,
+      'Content-Length': bodyLength,
+    };
+    headers.Authorization = signV4({
+      method, key, bucket: cfg.bucket, region: cfg.region,
+      accessKeyId: cfg.accessKeyId, accessKeySecret: cfg.accessKeySecret, headers, query,
+    });
+    const qs = Object.entries(query).map(([k, v]) => `${encodeString(k)}=${encodeString(String(v))}`).join('&');
+    return { url: `${base}?${qs}`, headers };
+  };
+
+  // 1) 初始化
+  const initQ = { uploads: '' };
+  const initH = signed('POST', initQ, acl ? { 'x-oss-object-acl': acl } : {}, 0);
+  const initRes = await send(initH.url, { method: 'POST', headers: initH.headers, timeout: 60000 });
+  const uploadId = (/<UploadId>([^<]+)<\/UploadId>/.exec(initRes.text || '') || [])[1];
+  if (initRes.status !== 200 || !uploadId) throw new Error('初始化分片失败（' + errText(initRes) + '）');
+
+  try {
+    // 2) 逐片上传
+    const parts = [];
+    const total = Math.ceil(size / partSize);
+    let done = 0;
+    for (let i = 0; i < total; i++) {
+      const start = i * partSize;
+      const end = Math.min(size - 1, start + partSize - 1);
+      const len = end - start + 1;
+      const partNumber = i + 1;
+
+      let attempt = 0;
+      for (;;) {
+        attempt++;
+        const q = { partNumber: String(partNumber), uploadId };
+        const h = signed('PUT', q, {}, len);
+        try {
+          const res = await send(h.url, { method: 'PUT', headers: h.headers, bodyFile: file, bodyRange: { start, end }, timeout: 180000 });
+          const etag = res.headers.etag || res.headers.ETag;
+          if (res.status === 200 && etag) {
+            parts.push({ partNumber, etag });
+            done += len;
+            if (onProgress) onProgress(done, size);
+            break;
+          }
+          throw new Error(errText(res));
+        } catch (e) {
+          if (attempt > retry) throw new Error(`第 ${partNumber}/${total} 片失败：${e.message}`);
+          await new Promise(r => setTimeout(r, 600 * attempt));
+        }
+      }
+    }
+
+    // 3) 合并
+    const xml = '<CompleteMultipartUpload>'
+      + parts.map(p => `<Part><PartNumber>${p.partNumber}</PartNumber><ETag>${p.etag}</ETag></Part>`).join('')
+      + '</CompleteMultipartUpload>';
+    const body = Buffer.from(xml, 'utf8');
+    const q = { uploadId };
+    const h = signed('POST', q, { 'Content-Type': 'application/xml', ...(acl ? { 'x-oss-object-acl': acl } : {}) }, body.length);
+    const res = await send(h.url, { method: 'POST', headers: h.headers, bodyBuffer: body, timeout: 60000 });
+    if (res.status !== 200) throw new Error('合并分片失败（' + errText(res) + '）');
+
+    return { key, url: publicUrl(cfg, key), size, status: 200, parts: parts.length };
+  } catch (e) {
+    // 失败时清理未完成的分片，免得占空间
+    try {
+      const q = { uploadId };
+      const h = signed('DELETE', q, {}, 0);
+      await send(h.url, { method: 'DELETE', headers: h.headers, timeout: 20000 });
+    } catch {}
+    throw e;
+  }
+}
+
+export async function putFileSimple(cfg, { key, file, contentType = 'application/octet-stream', cacheControl = '', acl = null, onProgress = null, retry = 2 }) {
   assertConfig(cfg);
   const size = fs.statSync(file).size;
   const host = endpointHost(cfg);
@@ -308,4 +424,23 @@ export async function testCredentials(cfg) {
   const res = await send(`https://${host}/`, { method: 'GET', headers, timeout: 20000 });
   if (res.status === 200) return { ok: true };
   return { ok: false, msg: errText(res), status: res.status };
+}
+
+/** 删除对象（测试/清理用） */
+export async function removeObject(cfg, key) {
+  assertConfig(cfg);
+  const host = endpointHost(cfg);
+  const headers = {
+    'x-oss-date': isoDate(),
+    'x-oss-content-sha256': 'UNSIGNED-PAYLOAD',
+    Host: host,
+    'User-Agent': 'jiandi-release/1.0',
+    'Content-Length': 0,
+  };
+  headers.Authorization = signV4({
+    method: 'DELETE', key, bucket: cfg.bucket, region: cfg.region,
+    accessKeyId: cfg.accessKeyId, accessKeySecret: cfg.accessKeySecret, headers,
+  });
+  const res = await send(`https://${host}/${key.split('/').map(encodeString).join('/')}`, { method: 'DELETE', headers, timeout: 20000 });
+  return { ok: res.status === 204 || res.status === 200, status: res.status };
 }

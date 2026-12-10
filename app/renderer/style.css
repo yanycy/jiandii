@@ -218,16 +218,16 @@ html:not([data-theme="light"]) .ico-moon{display:none}
 }
 .swtrack{
   flex:none;width:34px;height:19px;border-radius:999px;
-  border:1px solid var(--line);background:var(--panel2);
+  border:1px solid var(--line2);background:var(--line);
   position:relative;transition:.18s;
 }
 .swtrack i{
   position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;
-  background:var(--txt3);transition:.18s;
+  background:#fff;box-shadow:0 1px 2px rgba(15,23,42,.22);transition:.18s;
 }
-.swrow:hover .swtrack{border-color:var(--line2)}
-.swrow.on .swtrack{background:var(--acc-bg);border-color:var(--acc)}
-.swrow.on .swtrack i{left:17px;background:var(--acc)}
+.swrow:hover .swtrack{border-color:var(--txt3)}
+.swrow.on .swtrack{background:var(--acc);border-color:var(--acc)}
+.swrow.on .swtrack i{left:17px;background:#fff}
 .swtxt{font-size:11.5px;line-height:1.45;color:var(--txt2);min-width:0}
 .swrow.on .swtxt{color:var(--txt)}
 .swrow:focus-visible .swtrack{box-shadow:var(--glow)}
@@ -951,6 +951,8 @@ html[data-theme="light"] .upcard{box-shadow:0 26px 60px -28px rgba(30,48,60,.35)
 #aiKb .aiact{position:sticky;bottom:0;z-index:3;padding:8px 0 10px;background:linear-gradient(transparent,var(--bg) 12px)}
 /* 给吸底按钮让出高度，滚到底时最后一张卡不会被它压住 */
 #aiKb{padding-bottom:62px}
+/* 收起态再压一压：5 张卡刚好一屏放下，不用滚动 */
+#aiKb .aicard.collapsed{padding-top:7px;padding-bottom:7px}
 .airow .primary.sm,.aiact .primary.sm,.aicard .primary.sm{
   width:auto;height:32px;padding:0 16px;font-size:12px;border-radius:9px;
   box-shadow:none;letter-spacing:0;

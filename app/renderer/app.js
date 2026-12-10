@@ -312,7 +312,7 @@ function scrollDown() {
 
 /* ---------------- 底部日志面板：拖高度 / 收起 / 复制 / 清空 ---------------- */
 // 默认高度按视口给（约 40%），知识库卡片收起后下面这块正好够看日志
-const LOGD = { min: 92, def: Math.max(340, Math.round((window.innerHeight || 820) * 0.56)), h: 0 };
+const LOGD = { min: 92, def: Math.max(320, Math.round((window.innerHeight || 820) * 0.5)), h: 0 };
 LOGD.h = LOGD.def;
 // file:// 下个别环境会禁用 localStorage，读写都要兜底
 const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
