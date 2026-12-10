@@ -951,7 +951,11 @@ function seedPool(pool, seed) {
 // ------------------------------------------------------------------ BOSS
 const BOSS_SEL_JS = `(()=>{
   const all=[...document.querySelectorAll('a[href*="/job_detail/"]')];
-  const stat={anchors:all.length,offList:0,badHref:0,dup:0};
+  const stat={anchors:all.length,offList:0,badHref:0,dup:0,
+    // BOSS 在「关键词 + 城市 + 求职类型」没有匹配结果时，不报无结果，而是改成
+    // 「为你推荐」把全城岗位塞进同一个列表。这个标记用来在日志里说清来源，
+    // 免得用户以为是程序采错了。
+    recommend:!!document.querySelector('.recommend-result-job,.job-recommend-result,[class*="recommend-result"]')};
   // 只在「岗位链接最多的那个列表」里采集：结果列表是 ul.rec-job-list，
   // 详情面板里的「相似职位 / 热门职位」也在同一页面，按类名排除会误伤（列表本身就叫 rec-*），
   // 所以改成「按数量挑出主列表」，把面板里的推荐块留在外面
@@ -1325,8 +1329,44 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
     // 这时列表里的岗位和关键词毫无关系，需要提前告诉用户，否则会误以为是程序采错了
     const relCnt = arr.filter(x => localKeepByRule({ title: x.lines[0] || '' }, [kw])).length;
     log(C.d(`${arr.length} 条，新增 ${add}，累计 ${pool.size}${why}`));
+    const isReco = !!(selStat && selStat.recommend);
     if (arr.length >= 5 && relCnt / arr.length < 0.34) {
-      warn(`「${kw}」只有 ${relCnt}/${arr.length} 条与方向相关：BOSS 在该城市这类实习太少，返回的是全城推荐位` + '（可换「XX实习」类关键词，或把城市放宽）');
+      warn(`「${kw}」只有 ${relCnt}/${arr.length} 条与方向相关：BOSS 在该城市这类实习太少` +
+        (isReco ? '，列表是「为你推荐」的全城岗位，不是这个词的搜索结果' : '，返回的多是相关度低的岗位') +
+        '（可换「XX实习」类关键词，或把城市放宽）');
+    }
+    // 实习筛选下几乎全是推荐位时，用同一关键词在「不限」再搜一次。
+    // BOSS 的「实习」是硬筛，会把这个城市本来就不多的实习岗筛空、只留推荐位；
+    // 而「不限」里反而有真岗位（实测「测试·南宁·实习」10 条全不搭，
+    // 「测试·南宁·不限」15 条里有「测试实习生」「软件测试助理」）。
+    // 所以放宽搜索拿结果，本地再按 isIntern 收敛回用户选的「实习」，不越界。
+    if (typeKey === 'intern' && arr.length >= 1 && relCnt / arr.length < 0.34) {
+      logPart(C.d(`  改用「不限」补采同关键词 ... `));
+      try {
+        await cdp.goto(bossSearchUrl(kw, cityObj.code, 'all'), 1600);
+        for (let k = 0; k < 10; k++) {
+          await sleep(900);
+          if (((await cdp.eval(BOSS_N_JS)) || 0) > 2) break;
+        }
+        await cdp.eval('window.scrollTo(0,document.body.scrollHeight)');
+        await sleep(1600);
+        await cdp.eval('window.scrollTo(0,0)');
+        await sleep(500);
+        const wide = JSON.parse((await cdp.eval(BOSS_SEL_JS)) || '{}');
+        const wideArr = Array.isArray(wide) ? wide : (wide.items || []);
+        let addW = 0, internW = 0;
+        for (const x of wideArr) {
+          const r = parseBossCard({ ...x, id: x.id });
+          if (!r.isIntern) continue;
+          internW++;
+          if (!pool.has(r.id)) { r.city = cityObj.name; r.kw = kw; r.wide = true; pool.set(r.id, r); addW++; }
+        }
+        if (addW) ok(`补进 ${addW} 条实习岗（${wideArr.length} 条里 ${internW} 条是实习，其余按「实习」筛掉）`);
+        else if (internW) log(C.d(`这 ${internW} 条实习岗之前已采集过`));
+        else warn(`改用「不限」也没捞到实习岗（${wideArr.length} 条），这个词在该城市确实没有实习岗`);
+      } catch (e) {
+        log(C.y(`补采失败（${e.message.slice(0, 24)}），跳过`));
+      }
     }
     taskPool(pool);
     await sleep(600);
@@ -1362,9 +1402,17 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
   picked = picked.map(r => ({ ...r, score: scoreBoss(r) })).sort((a, b) => b.score - a.score);
 
   if (!picked.length) {
-    if (typeKey === 'intern') {
-      warn(`「${cityObj.name}」这些关键词下没搜到实习岗（本轮 ${pool.size} 条里实习 ${internCnt} 条）`);
+    if (typeKey === 'intern' && internCnt === 0) {
+      warn(`「${cityObj.name}」这些关键词下没采到实习岗（池 ${pool.size} 条全是非实习）`);
       info('可把「求职类型」切「不限」，或把关键词换成「前端实习 / 开发实习生」这类更准的词');
+    } else if (typeKey === 'intern') {
+      // 采到实习岗了、但一条都不符合方向 —— 这跟「没搜到实习岗」完全是两回事，
+      // 之前混着说（「11 条里实习 11 条，却没搜到实习岗」）会让人以为程序坏了。
+      warn(`采到 ${pool.size} 条（实习 ${internCnt} 条），但没有一条符合方向，本轮不投`);
+      const kws = (cfg.keywords || cfg.bossKeywords || []);
+      const kw0 = String(kws[0] || '目标方向');
+      info(`「${kws.join(' / ')}」在该城市回来的是 BOSS 的推荐位，不是这个词的搜索结果；`);
+      info(`换成「${kw0}实习 / ${kw0}工程师实习」这类更细的词，或把「求职类型」切「不限」（实测「不限」下才是真岗位）`);
     } else if (typeKey === 'fulltime') {
       warn(`没有符合方向的全职岗（本轮实习 ${internCnt} 条已按「全职」排除）`);
     } else {
@@ -1377,6 +1425,15 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
   const alreadyCnt = picked.filter(r => applied.has(r.id)).length;
   info(`待投 ${todo.length} 个（历史上已投过 ${alreadyCnt} 个，超出上限未列入 ${Math.max(0, picked.length - alreadyCnt - todo.length)} 个）`);
   if (!todo.length) { warn('这批岗位都投过了，没有新增（换个关键词或城市再试）'); return null; }
+  // 排查采集/过滤用：只把候选打出来，一个都不投
+  if (cfg.dryRun) {
+    ok(`试运行：只采不投，命中 ${todo.length} 个候选`);
+    for (const j of todo.slice(0, 20)) {
+      log(C.d(`   · ${j.title}｜${j.co || ''}｜${j.sal || ''}${j.isIntern ? '｜实习' : ''}${j.wide ? '｜补采' : ''}`));
+    }
+    if (todo.length > 20) log(C.d(`   …其余 ${todo.length - 20} 个略`));
+    return { sent: [], failed: [], skipped: todo.length, total: todo.length, dry: true };
+  }
   if (!cfg.autoYes) {
     const a = await ask(C.b(`\n开始投递 ${todo.length} 个？(Y/n) `));
     if (/^n/i.test(a)) { warn('已取消'); return null; }
@@ -2961,6 +3018,7 @@ async function main() {
 
   if (flag('boss') || flag('nowcoder') || flag('zhilian') || flag('liepin')) {
     cfg.autoYes = flag('yes');
+    if (flag('dry')) cfg.dryRun = true;
     const m = opt('max', null);
     if (m) { cfg.bossMax = Number(m); cfg.nkMax = Number(m); cfg.zhMax = Number(m); cfg.lpMax = Number(m); }
     const tp = opt('type', null);
@@ -2970,7 +3028,9 @@ async function main() {
     const ltp = opt('lptype', null);
     if (ltp) cfg.lpType = LP_TYPE_LABEL[ltp] ? ltp : 'intern';
     const kw = opt('kw', null);
-    if (kw) cfg.keywords = kw.split(/[\s,，]+/).map(x => x.trim()).filter(Boolean);
+    // 只改 cfg.keywords 是不够的：采集读的是 cfg.bossKeywords，过滤读的是 cfg.keywords，
+    // 两边不同步就会出现「采集『测试』、却按『软件测试』判定」的错位。
+    if (kw) { cfg.keywords = kw.split(/[\s,，]+/).map(x => x.trim()).filter(Boolean); syncKeywords(cfg); }
     const d = await ensureChrome(flag('boss') ? 'boss' : flag('zhilian') ? 'zh' : flag('liepin') ? 'lp' : 'nk');
     if (!d.ok) process.exit(1);
     const cdp = await getCdp();
