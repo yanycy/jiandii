@@ -979,6 +979,44 @@ const BOSS_SEL_JS = `(()=>{
   }
   return JSON.stringify({items:out,stat});})()`;
 
+// 岗位详情页：取标题/薪资/公司/JD 正文，给 AI 写开场白用。
+// BOSS 改版频繁，选择器按「命中即用」的顺序试，最后用关键词打分兜底，
+// 宁可少取也不能把整页导航文字当成 JD 喂给模型。
+const BOSS_JD_JS = `(()=>{
+  const clean=s=>String(s||'').replace(/\\u00a0/g,' ')
+    .replace(/[ \\t]+/g,' ').replace(/\\n{2,}/g,'\\n').trim();
+  const vis=e=>{ if(!e) return false; const r=e.getBoundingClientRect(); const s=getComputedStyle(e);
+    return r.height>0 && s.display!=='none' && s.visibility!=='hidden'; };
+  const first=sels=>{ for(const s of sels){ const e=document.querySelector(s); if(e&&vis(e)) return e; } return null; };
+  let title='', sal='', co='';
+  const t=first(['.job-banner .name h1','.job-banner .name','.job-detail-summary__title-text','.job-detail-summary__title','.job-name','h1']);
+  if(t) title=clean((t.innerText||'').split('\\n')[0]);
+  const s1=first(['.job-banner .salary','.job-detail-summary__salary','.job-banner .info-primary .salary','.salary']);
+  if(s1) sal=clean(s1.innerText).split('\\n')[0];
+  const c1=first(['.job-banner .company-info a','.job-banner .company-name','.job-detail-summary__company-name','.company-info .name','.job-banner .info-company a']);
+  if(c1) co=clean(c1.innerText).split('\\n')[0];
+  const cands=['.job-sec-text','.job-detail-section .job-sec-text','.job-detail-section','.job-sec','.detail-content','.job-detail','[class*="job-sec"]'];
+  const seen=[];
+  for(const sel of cands){
+    for(const e of document.querySelectorAll(sel)){
+      if(!vis(e)) continue;
+      const tx=clean(e.innerText);
+      if(tx.length<40||tx.length>6000) continue;
+      if(/^(登录|注册|首页|职位|搜索)/.test(tx) && !/职责|要求|描述/.test(tx)) continue;
+      if(!seen.includes(tx)) seen.push(tx);
+    }
+  }
+  const score=x=>(/职位描述|岗位职责|工作职责|任职要求|职位要求|岗位要求/.test(x)?1000:0)+Math.min(x.length,900);
+  let jd=(seen.sort((a,b)=>score(b)-score(a))[0]||'');
+  // 容器常把页面头尾一起框进来（「微信扫码分享 举报」「登录查看完整内容」「竞争力分析」），
+  // 这些喂给模型只会干扰，按锚点裁到正文
+  const a0=jd.search(/职位描述|岗位职责|工作职责|任职要求|职位要求|岗位要求/);
+  if(a0>0) jd=jd.slice(a0);
+  const a1=jd.search(/登录查看完整内容|竞争力分析|BOSS\s*安全提示|查看完整个人竞争力|举报/);
+  if(a1>20) jd=jd.slice(0,a1);
+  jd=jd.slice(0,1800).trim();
+  return JSON.stringify({title,sal,co,jd,url:location.href});})()`;
+
 // 等页面出结果用：只数「主列表」里的岗位链接，避免把页脚/详情面板的链接当成"已加载"
 const BOSS_N_JS = `(()=>{
   const all=[...document.querySelectorAll('a[href*="/job_detail/"]')];
@@ -1204,6 +1242,8 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
   const hist = loadHist();
   const applied = new Set(hist.boss || []);
   const typeKey = bossTypeKey(cfg);
+  // 开场白开关跟着「值守与设置」里的 AI 配置走：关掉就完全不动平台默认招呼
+  const greetAi = Agt.cfgLoad().greetAi !== false;
   log('');
   log(C.B(`▶ BOSS 直聘 · ${cityObj.name}`) + (typeKey !== 'all' ? C.d(` · 求职类型 ${BOSS_TYPE_LABEL[typeKey]}`) : ''));
   info(`关键词 ${cfg.bossKeywords.length} 组，目标投递 ${cfg.bossMax > 0 ? cfg.bossMax + " 个" : "不限（到额度用完）"}`);
@@ -1356,6 +1396,13 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
         if (btn === '继续沟通') applied.add(job.id);
         continue;
       }
+      // 趁还停在详情页把 JD 抓下来：点「立即沟通」后页面会跳走，届时就没得读了
+      let jdInfo = {};
+      try { jdInfo = JSON.parse((await cdp.eval(BOSS_JD_JS)) || '{}') || {}; } catch {}
+      // 记下当前已开的标签页：点「立即沟通」后 BOSS 会新开一个聊天标签，
+      // 稍后要认准「这一个新标签」发开场白（别发到用户自己开着的聊天页），发完再关掉
+      let pageIds0 = [];
+      try { pageIds0 = ((await cdp.listPages()) || []).map(p => p.targetId); } catch {}
       await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");if(b)b.click();})()`);
       await sleep(2200);
 
@@ -1413,6 +1460,35 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
         sent.push(job); applied.add(job.id); blocked = 0;
         taskSent(job);
         log(`${tag} ${C.g('✔')} ${job.title} ${C.d('|')} ${job.sal} ${C.d('|')} ${job.co || '—'}`);
+
+        // 点「立即沟通」后 BOSS 会打开聊天页、输入框里留着平台默认招呼。
+        // 用 JD + 知识库重写一句开场白替掉它；写不出来就退回默认招呼，不影响投递本身。
+        if (greetAi) {
+          // 详情页有时把薪资隐藏成「元」、公司名抓成岗位名，取到脏值就退回列表里那份
+          const jdSal = String(jdInfo.sal || '');
+          const salOk = jdSal.length <= 20 && /(\d+(\.\d+)?\s*[-~]?\s*\d*\s*[Kk千]|\d+\s*[-~]\s*\d+|\d+\s*元\/|元\/(天|时|月)|面议)/.test(jdSal);
+          const jdCo = String(jdInfo.co || '');
+          const gJob = {
+            ...job,
+            title: jdInfo.title || job.title,
+            sal: salOk ? jdSal : job.sal,
+            co: (jdCo && jdCo !== jdInfo.title && jdCo.length <= 30) ? jdCo : job.co,
+            jd: jdInfo.jd || '',
+          };
+          try {
+            const g = await Agt.greetForJob(gJob);
+            if (g && g.ok && g.text) {
+              const sr = await Agt.sendGreetingToChat(cdp, g.text, { knownIds: pageIds0 });
+              if (sr && sr.ok) {
+                log(`     ${C.g('✉')} 已发开场白：${g.text.slice(0, 40)}${g.text.length > 40 ? '…' : ''}`);
+              } else {
+                warn(`     开场白没发出（${(sr && sr.why) || '未知'}），沿用平台默认招呼`);
+              }
+            }
+          } catch (e) {
+            warn('     开场白环节出错，沿用平台默认招呼：' + e.message.slice(0, 60));
+          }
+        }
       } else if (job._seed && after === 'NOBTN') {
         log(`${tag} ${C.d('跳过')} ${job.title} ${C.d('(上次任务的岗位已失效)')}`);
       } else {

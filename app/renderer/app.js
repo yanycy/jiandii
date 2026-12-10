@@ -1241,7 +1241,7 @@ async function checkUpdates() {
 }
 
 /* ---------------- 智能体 ---------------- */
-const AI = { state: null, kb: null, loaded: false, sendMode: 1, agreeMode: 1, busy: false };
+const AI = { state: null, kb: null, loaded: false, sendMode: 1, agreeMode: 1, greetMode: 1, busy: false };
 
 // 智能体动作统一进底部运行日志，不再单独开面板
 
@@ -1303,6 +1303,12 @@ function aiFillCfg(st) {
   $('aiDelayMax').value = st.delayMax || 90;
   $('aiMaxPerHour').value = st.maxPerHour || 3;
   $('aiKey').placeholder = st.hasKey ? `已保存 ${st.keyMask}（留空表示不修改）` : 'sk-…';
+  if ($('aiGreetChars')) $('aiGreetChars').value = st.greetChars || 110;
+  const gm = $('aiGreetMode');
+  if (gm) {
+    AI.greetMode = st.greetAi === false ? 0 : 1;
+    gm.querySelectorAll('button').forEach(b => b.classList.toggle('on', Number(b.dataset.greet) === AI.greetMode));
+  }
 }
 
 function aiFillProfile(p) {
@@ -1497,6 +1503,8 @@ function aiBind() {
       maxPerHour: $('aiMaxPerHour').value,
       autoSend: AI.sendMode === 1,
       autoAgreeResume: AI.agreeMode === 1,
+      greetAi: AI.greetMode === 1,
+      greetChars: Number($('aiGreetChars').value) || 110,
     };
     const st = await bridge.agentCfgSave(patch);
     if (st && st.ok !== false) {
@@ -1525,6 +1533,20 @@ function aiBind() {
     AI.agreeMode = Number(b.dataset.agree);
     $('aiAgreeMode').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
     bridge.agentCfgSave({ autoAgreeResume: AI.agreeMode === 1 });
+  };
+
+  $('aiGreetMode').onclick = e => {
+    const b = e.target.closest('button[data-greet]');
+    if (!b) return;
+    AI.greetMode = Number(b.dataset.greet);
+    $('aiGreetMode').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    bridge.agentCfgSave({ greetAi: AI.greetMode === 1 });
+  };
+
+  $('aiGreetChars').onchange = () => {
+    const v = Math.max(60, Math.min(Number($('aiGreetChars').value) || 110, 180));
+    $('aiGreetChars').value = v;
+    bridge.agentCfgSave({ greetChars: v });
   };
 
   $('aiStart').onclick = async () => {

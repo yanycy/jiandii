@@ -350,6 +350,15 @@
                 <button data-send="0">只生成草稿</button>
               </div>
 
+              <h3 class="sub">投递时的开场白</h3>
+              <div class="chips s2" id="aiGreetMode">
+                <button data-greet="1" class="on">AI 按 JD 写</button>
+                <button data-greet="0">用平台默认招呼</button>
+              </div>
+              <p class="note">点「立即沟通」后先读这份岗位的 JD，再结合知识库写一句开场白发过去，替掉模板腔的默认招呼。
+                <span class="hint">字数上限 <input id="aiGreetChars" type="number" min="60" max="180" value="110"> 字</span>
+              </p>
+
               <h3 class="sub">HR 请求附件简历</h3>
               <div class="chips s2" id="aiAgreeMode">
                 <button data-agree="1" class="on">自动同意 + 附介绍</button>
