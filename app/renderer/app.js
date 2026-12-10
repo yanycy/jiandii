@@ -1241,7 +1241,7 @@ async function checkUpdates() {
 }
 
 /* ---------------- 智能体 ---------------- */
-const AI = { state: null, kb: null, loaded: false, sendMode: 1, agreeMode: 1, greetMode: 1, busy: false };
+const AI = { state: null, kb: null, loaded: false, sendMode: 1, agreeMode: 1, greetMode: 0, busy: false };
 
 // 智能体动作统一进底部运行日志，不再单独开面板
 
@@ -1304,10 +1304,51 @@ function aiFillCfg(st) {
   $('aiMaxPerHour').value = st.maxPerHour || 3;
   $('aiKey').placeholder = st.hasKey ? `已保存 ${st.keyMask}（留空表示不修改）` : 'sk-…';
   if ($('aiGreetChars')) $('aiGreetChars').value = st.greetChars || 110;
+  AI.greetMode = st.greetAi === true ? 1 : 0;
+  greetRender(st);
+}
+
+// 开场白开关：首页和「值守与设置」里各有一份，状态统一从这里刷
+function greetRender(st) {
+  const s = st || AI.state || {};
+  const on = AI.greetMode === 1;
+  const hasKey = !!s.hasKey;
+  const sw = $('greetSw');
+  if (sw) {
+    sw.classList.toggle('on', on);
+    sw.setAttribute('aria-checked', on ? 'true' : 'false');
+  }
+  const state = $('greetState');
+  if (state) state.textContent = on ? (hasKey ? '已开启' : '缺 Key') : '未开启';
+  const note = $('greetNote');
+  if (note) {
+    note.textContent = on
+      ? (hasKey
+        ? '投递时先读岗位 JD，再结合知识库写一句开场白。'
+        : '还没填 API Key，填完才会生效。')
+      : '不开启就走平台默认流程。';
+    note.classList.toggle('warn', on && !hasKey);
+  }
+  const go = $('greetGoCfg');
+  if (go) go.classList.toggle('hide', !(on && !hasKey));
   const gm = $('aiGreetMode');
-  if (gm) {
-    AI.greetMode = st.greetAi === false ? 0 : 1;
-    gm.querySelectorAll('button').forEach(b => b.classList.toggle('on', Number(b.dataset.greet) === AI.greetMode));
+  if (gm) gm.querySelectorAll('button').forEach(b => b.classList.toggle('on', Number(b.dataset.greet) === AI.greetMode));
+}
+
+async function setGreet(on, save) {
+  AI.greetMode = on ? 1 : 0;
+  greetRender();
+  if (!save) return;
+  let st = null;
+  try {
+    st = await bridge.agentCfgSave({ greetAi: AI.greetMode === 1 });
+  } catch {}
+  if (st && st.ok !== false) { aiSetState(st); greetRender(st); }
+  if (AI.greetMode === 1) {
+    newLine('[AI] 已开启投递开场白：投递前按岗位 JD + 知识库生成个性化招呼');
+    if (!(AI.state && AI.state.hasKey)) newLine('[AI] ! 还没填 API Key，去「智能体 · 值守与设置」填完才会生效');
+  } else {
+    newLine('[AI] 已关闭投递开场白：投递走平台默认流程');
   }
 }
 
@@ -1538,9 +1579,22 @@ function aiBind() {
   $('aiGreetMode').onclick = e => {
     const b = e.target.closest('button[data-greet]');
     if (!b) return;
-    AI.greetMode = Number(b.dataset.greet);
-    $('aiGreetMode').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-    bridge.agentCfgSave({ greetAi: AI.greetMode === 1 });
+    setGreet(Number(b.dataset.greet) === 1, true);
+  };
+
+  // 首页的开关：和「值守与设置」里的两个按钮是同一个值
+  $('greetSw').onclick = () => setGreet(AI.greetMode !== 1, true);
+  $('greetGoCfg').onclick = () => {
+    const tab = document.querySelector('.tabs button[data-tab="ai"]');
+    if (tab) tab.click();
+    const sub = document.querySelector('.aisub button[data-ai="run"]');
+    if (sub) sub.click();
+    setTimeout(() => {
+      const k = $('aiKey');
+      if (!k) return;
+      k.focus({ preventScroll: true });
+      if (k.scrollIntoView) k.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 80);
   };
 
   $('aiGreetChars').onchange = () => {

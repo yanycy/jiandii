@@ -1243,7 +1243,7 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
   const applied = new Set(hist.boss || []);
   const typeKey = bossTypeKey(cfg);
   // 开场白开关跟着「值守与设置」里的 AI 配置走：关掉就完全不动平台默认招呼
-  const greetAi = Agt.cfgLoad().greetAi !== false;
+  const greetAi = Agt.cfgLoad().greetAi === true;
   log('');
   log(C.B(`▶ BOSS 直聘 · ${cityObj.name}`) + (typeKey !== 'all' ? C.d(` · 求职类型 ${BOSS_TYPE_LABEL[typeKey]}`) : ''));
   info(`关键词 ${cfg.bossKeywords.length} 组，目标投递 ${cfg.bossMax > 0 ? cfg.bossMax + " 个" : "不限（到额度用完）"}`);
@@ -1397,12 +1397,13 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
         continue;
       }
       // 趁还停在详情页把 JD 抓下来：点「立即沟通」后页面会跳走，届时就没得读了
+      // 开场白没开就跳过这一步，完全走平台默认流程
       let jdInfo = {};
-      try { jdInfo = JSON.parse((await cdp.eval(BOSS_JD_JS)) || '{}') || {}; } catch {}
+      if (greetAi) { try { jdInfo = JSON.parse((await cdp.eval(BOSS_JD_JS)) || '{}') || {}; } catch {} }
       // 记下当前已开的标签页：点「立即沟通」后 BOSS 会新开一个聊天标签，
       // 稍后要认准「这一个新标签」发开场白（别发到用户自己开着的聊天页），发完再关掉
       let pageIds0 = [];
-      try { pageIds0 = ((await cdp.listPages()) || []).map(p => p.targetId); } catch {}
+      if (greetAi) { try { pageIds0 = ((await cdp.listPages()) || []).map(p => p.targetId); } catch {} }
       await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");if(b)b.click();})()`);
       await sleep(2200);
 

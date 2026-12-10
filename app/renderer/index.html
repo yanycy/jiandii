@@ -178,6 +178,20 @@
       </div>
     </div>
 
+    <!-- 首页开关：投递时的开场白。默认关闭，关闭时完全走平台默认流程 -->
+    <div class="grp" id="greetGrp">
+      <h3>
+        AI 开场白
+        <span class="h3acts"><span class="hint" id="greetState">未开启</span></span>
+      </h3>
+      <button class="swrow" id="greetSw" role="switch" aria-checked="false" title="开启后点「立即沟通」前先读这份岗位的 JD，结合知识库写一句开场白发过去">
+        <span class="swtrack"><i></i></span>
+        <span class="swtxt">按岗位 JD 写开场白</span>
+      </button>
+      <p class="note" id="greetNote">不开启就走平台默认流程。</p>
+      <button class="swlink hide" id="greetGoCfg">先去填 API Key →</button>
+    </div>
+
     <div class="grp">
       <h3>
         检索关键词
