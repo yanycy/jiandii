@@ -1374,6 +1374,7 @@ function aiFillKb(kb) {
   aiFillProfile(kb.profile);
   $('aiQa').value = kb.qa || '';
   $('aiRules').value = kb.rules || '';
+  if ($('aiGreetSkill')) $('aiGreetSkill').value = kb.greet || '';
 }
 
 async function aiRefresh(force) {
@@ -1398,6 +1399,7 @@ async function aiSaveKb() {
     resume: $('aiResume').value,
     qa: $('aiQa').value,
     rules: $('aiRules').value,
+    greet: $('aiGreetSkill') ? $('aiGreetSkill').value : undefined,
     profile: {
       name: $('aiPName').value.trim(),
       degree: $('aiPDegree').value.trim(),
@@ -1519,6 +1521,10 @@ function aiBind() {
   $('aiResetRules').onclick = async () => {
     const kb = await bridge.agentKbReset('rules');
     if (kb) { aiFillKb(kb); toast('回复规则已恢复默认'); }
+  };
+  if ($('aiResetGreet')) $('aiResetGreet').onclick = async () => {
+    const kb = await bridge.agentKbReset('greet');
+    if (kb) { aiFillKb(kb); toast('开场白技能已恢复默认'); }
   };
 
   $('aiTest').onclick = async () => {

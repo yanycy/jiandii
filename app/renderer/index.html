@@ -314,6 +314,14 @@
             </div>
           </div>
 
+          <div class="aigrid">
+            <div class="aicard full">
+              <h4>开场白技能 <span class="hint">greet-skill.md · 投递时按这里约束 AI 怎么写</span><button class="link sm right" id="aiResetGreet">恢复默认</button></h4>
+              <textarea id="aiGreetSkill" rows="13" spellcheck="false" placeholder="这段文字会在每次投递前，和岗位 JD、你的知识库一起交给 AI。"></textarea>
+              <p class="note">每次投递都会重新读这段，改完点下面「保存知识库」即生效，不用重启。想更贴某个方向（比如 FDE / 实施 / 前端），把那个方向的措辞和取舍写进来就行。</p>
+            </div>
+          </div>
+
           <div class="aiact">
             <button class="primary" id="aiSaveKb">保存知识库</button>
             <span class="hint" id="aiSaveTip"></span>
@@ -370,6 +378,7 @@
                 <button data-greet="0">用平台默认招呼</button>
               </div>
               <p class="note">点「立即沟通」后先读这份岗位的 JD，再结合知识库写一句开场白发过去，替掉模板腔的默认招呼。
+                怎么写由「知识库 → 开场白技能」约束（JD 拆解、证据取舍、禁用词都在那）。
                 <span class="hint">字数上限 <input id="aiGreetChars" type="number" min="60" max="180" value="110"> 字</span>
               </p>
 
