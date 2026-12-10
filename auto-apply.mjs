@@ -1243,7 +1243,8 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
   const applied = new Set(hist.boss || []);
   const typeKey = bossTypeKey(cfg);
   // 开场白开关跟着「值守与设置」里的 AI 配置走：关掉就完全不动平台默认招呼
-  const greetAi = Agt.cfgLoad().greetAi === true;
+  let greetAi = false;
+  try { greetAi = Agt.agentState().greetAi === true; } catch { greetAi = false; }
   log('');
   log(C.B(`▶ BOSS 直聘 · ${cityObj.name}`) + (typeKey !== 'all' ? C.d(` · 求职类型 ${BOSS_TYPE_LABEL[typeKey]}`) : ''));
   info(`关键词 ${cfg.bossKeywords.length} 组，目标投递 ${cfg.bossMax > 0 ? cfg.bossMax + " 个" : "不限（到额度用完）"}`);
@@ -1457,14 +1458,30 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
       }
 
       const after = await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");return b?b.innerText.trim():"NOBTN";})()`);
-      if (after === '继续沟通' || after === '已沟通') {
+      // 少数岗位点了就直接在本标签跳到会话页，按钮已经不在 DOM 里，也算投出去了
+      let jumpedChat = false;
+      if (after === 'NOBTN') {
+        try { jumpedChat = /\/web\/geek\/chat/.test(String(await cdp.eval('location.href'))); } catch {}
+      }
+      if (after === '继续沟通' || after === '已沟通' || jumpedChat) {
         sent.push(job); applied.add(job.id); blocked = 0;
         taskSent(job);
         log(`${tag} ${C.g('✔')} ${job.title} ${C.d('|')} ${job.sal} ${C.d('|')} ${job.co || '—'}`);
 
-        // 点「立即沟通」后 BOSS 会打开聊天页、输入框里留着平台默认招呼。
-        // 用 JD + 知识库重写一句开场白替掉它；写不出来就退回默认招呼，不影响投递本身。
+        // 点「立即沟通」后，BOSS 的真实行为是：默认招呼已经自动发出去了，
+        // 页面既不跳转也不新开标签（实测 2026-12）。想发开场白只能再点一次
+        // 此时已变成「继续沟通」的按钮——它会在本标签内进入会话页，不发消息也不重复投递。
         if (greetAi) {
+          try {
+            const cur = String(await cdp.eval('location.href'));
+            if (!/\/web\/geek\/chat/.test(cur)) {
+              const b2 = String(await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");return b?b.innerText.trim():"NOBTN";})()`));
+              if (b2 === '继续沟通' || b2 === '已沟通') {
+                await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");if(b)b.click();})()`);
+                await sleep(2000);
+              }
+            }
+          } catch {}
           // 详情页有时把薪资隐藏成「元」、公司名抓成岗位名，取到脏值就退回列表里那份
           const jdSal = String(jdInfo.sal || '');
           const salOk = jdSal.length <= 20 && /(\d+(\.\d+)?\s*[-~]?\s*\d*\s*[Kk千]|\d+\s*[-~]\s*\d+|\d+\s*元\/|元\/(天|时|月)|面议)/.test(jdSal);
@@ -1479,7 +1496,7 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
           try {
             const g = await Agt.greetForJob(gJob);
             if (g && g.ok && g.text) {
-              const sr = await Agt.sendGreetingToChat(cdp, g.text, { knownIds: pageIds0 });
+              const sr = await Agt.sendGreetingToChat(cdp, g.text, { knownIds: pageIds0, preferId: cdp.targetId });
               if (sr && sr.ok) {
                 log(`     ${C.g('✉')} 已发开场白：${g.text.slice(0, 40)}${g.text.length > 40 ? '…' : ''}`);
               } else {
