@@ -1595,6 +1595,51 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
   return { sent, failed, skipped: picked.length - todo.length, total: picked.length, aborted: ABORTED };
 }
 
+/**
+ * 多城市连续投递：BOSS 侧永远只认一个城市，所以按顺序逐个跑完整一轮（采集→过滤→投递）。
+ * - 本轮额度跨城市递减，投满就停，不会每个城市各投满一轮
+ * - 已投历史是全局的，同一个岗位换个城市出现也不会重复投
+ * - 手动停止 / 风控中断会立刻结束剩余城市
+ * 返回累积结果：{ sent, failed, skipped, total, aborted, cities }
+ */
+export async function runBossCities(cdp, cityNames, cfg, opts = {}) {
+  const list = [];
+  for (const n of (cityNames || [])) {
+    const c = findCity(n);
+    if (c && !list.some(x => x.name === c.name)) list.push(c);
+  }
+  if (!list.length) list.push(findCity('南宁') || ALL_CITIES[0]);
+  const max = Number(opts.max) || 0;                 // 0 = 不限
+  const onCity = typeof opts.onCity === 'function' ? opts.onCity : null;
+  const acc = { sent: [], failed: [], skipped: 0, total: 0, aborted: false, cities: list.map(c => c.name) };
+
+  if (list.length > 1) {
+    info(`本轮 ${list.length} 个城市：${acc.cities.join(' → ')}（BOSS 侧仍然一次只搜一个城市，投完一个再下一个）`);
+  }
+
+  for (let i = 0; i < list.length; i++) {
+    if (STOP_FLAG) { log(C.y('  已手动停止，剩余城市不再跑')); break; }
+    const remain = max > 0 ? max - acc.sent.length : 0;
+    if (max > 0 && remain <= 0) {
+      log(C.y(`  本轮已投满 ${max} 个，剩余 ${list.length - i} 个城市不再跑`));
+      break;
+    }
+    if (onCity) onCity(list[i], i, list.length, max > 0 ? remain : 0);
+    // cfg.bossMax 表示「这一轮还能投几个」，逐城市递减，别让每个城市都各投满一轮
+    cfg.bossMax = max > 0 ? remain : 999;
+    // 单城市续投才沿用上次采到的岗位；多城市每城重新采，免得把别的城市的岗串进来
+    const useSeed = (list.length === 1 && i === 0) ? (opts.seed || null) : null;
+    const r = await runBoss(cdp, list[i], cfg, i === 0 ? 0 : 1, useSeed);
+    if (!r) continue;
+    acc.sent.push(...r.sent);
+    acc.failed.push(...r.failed);
+    acc.skipped += r.skipped || 0;
+    acc.total += r.total || 0;
+    if (r.aborted) { acc.aborted = true; break; }
+  }
+  return acc;
+}
+
 // ------------------------------------------------------------------ 牛客
 // 牛客「职位类型」tab：全部职位 / 校招 / 社招 / 实习
 const NK_TYPE_LABEL = { intern: '实习', campus: '校招', social: '社招', all: '全部职位' };
@@ -3004,6 +3049,7 @@ async function main() {
     log('   简递.exe --check                  环境自检');
     log('   简递.exe --boss --city=南宁       投递 BOSS 指定城市');
     log('   简递.exe --boss --city=南宁 --max=20 --yes');
+    log('   简递.exe --boss --city=南宁,广州 --max=10  连续投多个城市（BOSS 仍一次只搜一个城市）');
     log('   简递.exe --nowcoder --max=30 --yes');
     log('   简递.exe --liepin --max=20 --yes   投递猎聘（默认全国）');
     log('   简递.exe --liepin --city=南宁 --max=10');
@@ -3035,13 +3081,14 @@ async function main() {
     if (!d.ok) process.exit(1);
     const cdp = await getCdp();
     if (flag('boss')) {
-      const name = opt('city', '南宁');
-      const city = CITIES.find(c => c.name === name) || CITIES[0];
-      const r = await runBoss(cdp, city, cfg);
+      // 支持一次多个城市：--city=南宁,广州（BOSS 侧仍是每个城市单独搜一轮）
+      const raw = opt('city', '南宁') || '南宁';
+      const names = String(raw).split(/[,，\s]+/).map(x => x.trim()).filter(Boolean);
+      const r = await runBossCities(cdp, names, cfg, { max: cfg.bossMax > 0 ? cfg.bossMax : 0 });
       if (r) {
         log('');
         ok(`成功 ${r.sent.length} · 失败 ${r.failed.length} · 跳过 ${r.skipped}`);
-        ok('报告：' + writeReport('BOSS', city.name, r.sent, r.skipped, r.failed, r.total));
+        ok('报告：' + writeReport('BOSS', r.cities.join('、'), r.sent, r.skipped, r.failed, r.total));
       }
     } else if (flag('zhilian')) {
       const cityName = opt('city', '南宁');

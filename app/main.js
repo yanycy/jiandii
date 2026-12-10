@@ -124,14 +124,14 @@ function createWindow() {
     height: 760,
     minWidth: 940,
     minHeight: 620,
-    backgroundColor: '#0b0e14',
+    backgroundColor: '#f6f7f9',
     show: false,
     title: APP_NAME,
     icon: path.join(__dirname, 'renderer', 'icon.png'),
     titleBarStyle: 'hidden',
     titleBarOverlay: {
-      color: '#0b0e14',
-      symbolColor: '#9aa8bd',
+      color: '#fbfbfd',
+      symbolColor: '#5f6a7c',
       height: 44,
     },
     webPreferences: {
@@ -316,6 +316,13 @@ ipcMain.on('run:start', async (evt, opts) => {
   }
   opts.keywords = kws;
 
+  // 城市队列：界面多选时传 cities 数组，老路径只传 city
+  if (opts.platform !== 'lp') {
+    const q = (Array.isArray(opts.cities) ? opts.cities : []).map(x => String(x || '').trim()).filter(Boolean);
+    if (opts.city) q.unshift(String(opts.city).trim());
+    opts.cities = [...new Set(q)].slice(0, 6);
+  }
+
   running = true;
   stopRequested = false;
   // 上一轮的「停止收尾」定时器必须立刻作废，否则它会在本轮中途触发，把任务强行改成已停止
@@ -383,9 +390,24 @@ ipcMain.on('run:start', async (evt, opts) => {
     let reportFile = null;
     const city = core.findCity(opts.city) || null;
     if (opts.platform === 'boss') {
-      const c = city || core.CITIES[0];
-      result = await core.runBoss(cdp, c, cfg, 0, seed);
-      if (result) reportFile = core.writeReport('BOSS', c.name, result.sent, result.skipped, result.failed, result.total);
+      // 多城市：BOSS 侧永远只认一个城市，按队列逐个跑完整一轮（采集→过滤→投递），
+      // 限额和已投历史跨城市累计，投满或手动停止就收工。循环在投递引擎里（CLI 也能多城市）
+      const named = (Array.isArray(opts.cities) && opts.cities.length) ? opts.cities : [core.CITIES[0].name];
+      const acc = await core.runBossCities(cdp, named, cfg, {
+        max, seed,
+        onCity: (c, i, total, remain) => {
+          if (total > 1) {
+            emit('log', { mode: 'line', text: `\u001b[36m  ── 城市 ${i + 1}/${total}：${c.name}（本轮剩余额度 ${remain || '不限'}）──\u001b[0m` });
+          }
+        },
+      });
+      if (seq !== runSeq) return;   // 已被强制收尾
+      if (acc.total || acc.sent.length || acc.failed.length) {
+        result = { sent: acc.sent, failed: acc.failed, skipped: acc.skipped, total: acc.total, aborted: acc.aborted };
+        reportFile = core.writeReport('BOSS', acc.cities.join('、'), acc.sent, acc.skipped, acc.failed, acc.total);
+      }
+      // 跳过数是全局累计的，runBoss 每个城市都会覆盖掉它，这里写回总数
+      try { core.taskSkip(acc.skipped); } catch {}
     } else if (opts.platform === 'zh') {
       result = await core.runZhilian(cdp, cfg, city, 0, seed);
       if (result) reportFile = core.writeReport('智联', city ? city.name : null, result.sent, result.skipped, result.failed, result.total);
@@ -411,7 +433,10 @@ ipcMain.on('run:start', async (evt, opts) => {
       emit('run:done', {
         ok: false,
         msg: stopRequested ? '已手动停止'
-          : (prev ? '这批岗位都投过了，没有新增。换个关键词或城市再开一轮' : '本轮没有可投递的岗位'),
+          : (prev ? '这批岗位都投过了，没有新增。换个关键词或城市再开一轮'
+            : ((Array.isArray(opts.cities) && opts.cities.length > 1)
+              ? `${opts.cities.join('、')} 这些城市都没有可投递的岗位`
+              : '本轮没有可投递的岗位')),
         sent: 0, failed: 0, skipped: 0, total: 0, reportFile: null, taskId: tid,
         stopped: !!stopRequested,
       });
@@ -571,7 +596,7 @@ function taskMeta(platform, opts, max) {
   return {
     platform,
     platformName: PLAT_NAME[platform] || platform,
-    city: opts.city || '',
+    city: (Array.isArray(opts.cities) && opts.cities.length > 1) ? opts.cities.join(' + ') : (opts.city || ''),
     type: type || '',
     typeLabel: typeLabelOf(platform, type),
     edu: edu && edu !== '不限' ? edu : '',

@@ -947,6 +947,10 @@ html[data-theme="light"] .upcard{box-shadow:0 26px 60px -28px rgba(30,48,60,.35)
 
 .airow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .aiact{display:flex;align-items:center;gap:10px;padding-top:2px}
+/* 知识库卡片默认收起后内容变短，保存按钮钉在底部，滚动时也一直能点到 */
+#aiKb .aiact{position:sticky;bottom:0;z-index:3;padding:8px 0 10px;background:linear-gradient(transparent,var(--bg) 12px)}
+/* 给吸底按钮让出高度，滚到底时最后一张卡不会被它压住 */
+#aiKb{padding-bottom:62px}
 .airow .primary.sm,.aiact .primary.sm,.aicard .primary.sm{
   width:auto;height:32px;padding:0 16px;font-size:12px;border-radius:9px;
   box-shadow:none;letter-spacing:0;

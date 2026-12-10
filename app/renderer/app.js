@@ -13,6 +13,7 @@ const S = {
   favCities: [],
   platform: 'boss',
   city: '南宁',
+  cityQueue: [],        // 本轮要投的城市（可多选，按点击顺序依次跑）
   bossType: 'intern',
   aiFilter: false,
   nkType: 'intern',
@@ -46,9 +47,19 @@ function setNote(id, text, warn) {
 }
 
 /* ---------------- 城市 ---------------- */
+// 多城市上限：每个城市都要把关键词重搜一遍，城市太多一轮会跑很久
+const MAX_CITIES = 6;
+
+function cityLabel() {
+  const a = S.cityQueue || [];
+  if (!a.length) return '未选择';
+  return a.length === 1 ? a[0] : `${a[0]} 等 ${a.length} 城`;
+}
+
 function persistCities() {
   if (!S.cfg) return;
   S.cfg.city = S.city;
+  S.cfg.cities = (S.cityQueue || []).slice(0, MAX_CITIES);
   S.cfg.lpCity = S.lpCity;
   S.cfg.favCities = S.favCities.slice(0, 16);
   S.cfg.lpFavs = (S.lpFavs || []).slice(0, 16);
@@ -74,16 +85,34 @@ function setLpCity(name) {
   renderCityList('');
 }
 
+// 点城市 = 加入 / 移出「本轮要投的城市」，按点击顺序依次跑；BOSS 内部仍然一次只搜一个城市
 function setCity(name) {
   if (S.platform === 'lp') { setLpCity(name); return true; }
   const c = (S.allCities || []).find(x => x.name === name);
   if (!c) return false;
-  S.city = c.name;
+  const q = (S.cityQueue || []).slice();
+  const at = q.indexOf(c.name);
+  if (at >= 0) {
+    if (q.length <= 1) {   // 只剩一个就别删空了
+      setNote('cityNote', '至少要留一个城市（再点一次可加别的城市）');
+      renderCityList($('cityInput').value);
+      return true;
+    }
+    q.splice(at, 1);
+  } else {
+    if (q.length >= MAX_CITIES) {
+      toast(`最多 ${MAX_CITIES} 个城市，先点掉一个再加`);
+      return false;
+    }
+    q.push(c.name);
+  }
+  S.cityQueue = q;
+  S.city = q[0] || '';
   // 选过的城市才进入常用列表
-  S.favCities = [c.name, ...S.favCities.filter(x => x !== c.name)].slice(0, 16);
-  $('cityCur').textContent = c.name;
+  S.favCities = [...new Set([...q, ...S.favCities])].slice(0, 16);
+  $('cityCur').textContent = cityLabel();
   $('cityInput').value = '';
-  setNote('cityNote', '');
+  setNote('cityNote', q.length > 1 ? `依次投 ${q.length} 个城市；BOSS 每个城市单独搜一轮，全投完才结束` : '');
   persistCities();
   renderCityList('');
   return true;
@@ -92,10 +121,15 @@ function setCity(name) {
 function removeFav(name, ev) {
   if (ev) { ev.stopPropagation(); ev.preventDefault(); }
   S.favCities = S.favCities.filter(x => x !== name);
-  if (S.city === name) {
-    S.city = '';
-    $('cityCur').textContent = '未选择';
-    setNote('cityNote', '请重新选择城市', true);
+  // 从常用里删掉的同时，也把它从「本轮要投」里摘出来
+  if ((S.cityQueue || []).includes(name)) {
+    S.cityQueue = S.cityQueue.filter(x => x !== name);
+    S.city = S.cityQueue[0] || '';
+  }
+  if (S.city === name || !S.city) {
+    S.city = S.cityQueue[0] || '';
+    $('cityCur').textContent = S.city ? cityLabel() : '未选择';
+    setNote('cityNote', S.city ? '' : '请重新选择城市', !S.city);
   }
   persistCities();
   renderCityList($('cityInput').value);
@@ -162,7 +196,7 @@ function renderCityList(kw) {
     wrap.innerHTML =
       `<div class="cgroup">搜索「${esc(q)}」· ${hit.length} 个结果</div>` +
       '<div class="cchips wide">' +
-      hit.map(c => `<button data-c="${esc(c.name)}" title="${esc(c.prov || '')}"${c.name === S.city ? ' class="on"' : ''}>${esc(c.name)}</button>`).join('') +
+      hit.map(c => `<button data-c="${esc(c.name)}" title="${esc(c.prov || '')}｜点一下加入本轮，再点移出"${(S.cityQueue || []).includes(c.name) ? ' class="on"' : ''}>${esc(c.name)}</button>`).join('') +
       '</div>';
     wrap.querySelectorAll('button[data-c]').forEach(b => {
       b.onclick = () => { if (!S.running) setCity(b.dataset.c); };
@@ -182,7 +216,7 @@ function renderCityList(kw) {
   wrap.innerHTML =
     '<div class="cgroup">常用城市</div><div class="cchips">' +
     favs.map(c =>
-      `<div class="cc"><button data-c="${esc(c.name)}" title="${esc(c.prov || '')}"${c.name === S.city ? ' class="on"' : ''}>${esc(c.name)}</button><i class="del" data-del="${esc(c.name)}" title="从常用中移除">×</i></div>`
+      `<div class="cc"><button data-c="${esc(c.name)}" title="${esc(c.prov || '')}｜点一下加入本轮，再点移出"${(S.cityQueue || []).includes(c.name) ? ' class="on"' : ''}>${esc(c.name)}</button><i class="del" data-del="${esc(c.name)}" title="从常用中移除">×</i></div>`
     ).join('') + '</div>';
 
   wrap.querySelectorAll('button[data-c]').forEach(b => {
@@ -277,7 +311,9 @@ function scrollDown() {
 }
 
 /* ---------------- 底部日志面板：拖高度 / 收起 / 复制 / 清空 ---------------- */
-const LOGD = { min: 92, def: 220, h: 220 };
+// 默认高度按视口给（约 40%），知识库卡片收起后下面这块正好够看日志
+const LOGD = { min: 92, def: Math.max(340, Math.round((window.innerHeight || 820) * 0.56)), h: 0 };
+LOGD.h = LOGD.def;
 // file:// 下个别环境会禁用 localStorage，读写都要兜底
 const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
@@ -307,7 +343,7 @@ function setLogH(h, persist) {
   LOGD.h = Math.max(LOGD.min, Math.min(logMax(), Math.round(h)));
   dock.classList.remove('folded');
   dock.style.setProperty('--logh', LOGD.h + 'px');
-  if (persist) lsSet('jd.logh', String(LOGD.h));
+  if (persist) lsSet('jd.logh2', String(LOGD.h));
 }
 
 function logExpand() {
@@ -317,7 +353,7 @@ function logExpand() {
 
 (function logPanelInit() {
   if (!dock || !grip) return;
-  const savedH = Number(lsGet('jd.logh'));
+  const savedH = Number(lsGet('jd.logh2'));
   dock.style.setProperty('--logh', (savedH > 0 ? Math.min(savedH, 900) : LOGD.def) + 'px');
   LOGD.h = savedH > 0 ? savedH : LOGD.def;
   if (lsGet('jd.logfold') === '1') dock.classList.add('folded');
@@ -343,7 +379,7 @@ function logExpand() {
     drag = null;
     dock.classList.remove('dragging');
     document.body.classList.remove('logdrag');
-    lsSet('jd.logh', String(LOGD.h));
+    lsSet('jd.logh2', String(LOGD.h));
   };
   window.addEventListener('pointerup', endDrag);
   window.addEventListener('pointercancel', endDrag);
@@ -447,9 +483,9 @@ function setPlatform(p) {
   const cur = S.city || '';
   const lcur = S.lpCity || '';
   if (p === 'lp') setNote('cityNote', lcur ? '只投该市岗位' : '');
-  else if (p === 'zh') setNote('cityNote', cur ? '' : '不选会默认搜北京', !cur);
+  else if (p === 'zh') setNote('cityNote', cur ? (S.cityQueue.length > 1 ? `依次投 ${S.cityQueue.length} 个城市` : '') : '不选会默认搜北京', !cur);
   else if (p === 'nk') setNote('cityNote', cur ? '' : '不选＝全国');
-  else setNote('cityNote', cur ? '' : '请先选择城市', !cur);
+  else setNote('cityNote', cur ? (S.cityQueue.length > 1 ? `依次投 ${S.cityQueue.length} 个城市` : '') : '请先选择城市', !cur);
   fillKeywords();
   fillEdu();
   fillMax(S.cfg ? (p === 'boss' ? S.cfg.bossMax : p === 'zh' ? S.cfg.zhMax : p === 'lp' ? S.cfg.lpMax : S.cfg.nkMax) : 40);
@@ -458,7 +494,7 @@ function setPlatform(p) {
     $('cityInput').placeholder = '搜索城市（不选 = 全国）…';
     renderCityList('');
   } else {
-    $('cityCur').textContent = S.city || '未选择';
+    $('cityCur').textContent = cityLabel();
     $('cityInput').placeholder = '搜索全国 373 个城市…';
     renderCityList('');
   }
@@ -887,10 +923,15 @@ function applyTaskToForm(t) {
     if (lpCityList().includes(t.city)) setLpCity(t.city);
     else setLpCity('');
   } else if (t.city) {
-    if (!setCity(t.city)) {
+    // 任务里可能记着多个城市（「广州 + 南宁」），恢复时逐个还原
+    S.cityQueue = [];
+    const names = String(t.city).split(/[+、,，\s]+/).map(x => x.trim()).filter(Boolean);
+    let bad = '';
+    for (const n of names) { if (!setCity(n) && !bad) bad = n; }
+    if (!S.cityQueue.length) {
       S.city = '';
       $('cityCur').textContent = '未选择';
-      $('cityNote').textContent = `城市「${t.city}」不可用，请重选`;
+      $('cityNote').textContent = `城市「${bad || t.city}」不可用，请重选`;
       $('cityNote').classList.remove('hide');
       $('cityNote').classList.add('warn');
     }
@@ -971,16 +1012,18 @@ function start(extra) {
   badge('run', '运行中');
   setRunning(true);
   $('footMsg').textContent = S.platform === 'boss'
-    ? `正在投递 · ${S.city}`
+    ? `正在投递 · ${cityLabel()}`
     : S.platform === 'zh'
-      ? `正在投递 · 智联 ${S.city}`
+      ? `正在投递 · 智联 ${cityLabel()}`
       : S.platform === 'lp'
         ? `正在投递 · 猎聘 ${S.lpCity || '全国'}`
-        : `正在投递 · 牛客${S.city ? ' ' + S.city : '（全国）'}`;
+        : `正在投递 · 牛客${S.city ? ' ' + cityLabel() : '（全国）'}`;
 
+  const queue = S.platform === 'lp' ? [] : (S.cityQueue || []).slice();
   bridge.start({
     platform: S.platform,
     city: S.platform === 'lp' ? (S.lpCity || '') : S.city,
+    cities: queue,
     max,
     keywords,
     bossType: S.bossType,
@@ -1010,6 +1053,7 @@ function start(extra) {
       S.cfg.nkRecruitType = S.nkType; S.cfg.nkEdu = S.nkEdu;
       S.cfg.city = S.city;
     }
+    if (S.platform !== 'lp') S.cfg.cities = (S.cityQueue || []).slice(0, MAX_CITIES);
     bridge.saveCfg(S.cfg);
   }
 }
@@ -1078,8 +1122,9 @@ bridge.on('run:error', msg => {
 });
 
 /* ---------------- 初始化 ---------------- */
-let savedTheme = 'dark';
-try { savedTheme = localStorage.getItem(THEME_KEY) || 'dark'; } catch {}
+// 默认明亮主题（老用户存过 dark 的仍按自己的选择走）
+let savedTheme = 'light';
+try { savedTheme = localStorage.getItem(THEME_KEY) || 'light'; } catch {}
 applyTheme(savedTheme, false);
 
 /* ---------------- 版本更新 ---------------- */
@@ -1242,6 +1287,14 @@ async function checkUpdates() {
 
 /* ---------------- 智能体 ---------------- */
 const AI = { state: null, kb: null, loaded: false, sendMode: 1, agreeMode: 1, greetMode: 0, busy: false };
+
+// 关键词输入框下的提示只在「AI 生成」时出现，平时整行不占位
+function kwTip(t) {
+  const p = $('aiKwNote'), s = $('aiKwTip');
+  if (!p || !s) return;
+  s.textContent = t || '';
+  p.hidden = !t;
+}
 
 // 智能体动作统一进底部运行日志，不再单独开面板
 
@@ -1802,21 +1855,24 @@ async function aiInit() {
 }
 
 // 每个卡片标题都可以点一下收起/展开，状态记在本地，下次打开还是收起的
+// 知识库那组默认收起（内容长、平时不看），其它页面默认展开
 function aiInitFold() {
   document.querySelectorAll('#paneAi .aicard').forEach(card => {
     const h = card.querySelector('h4');
     if (!h || h.querySelector('.fold')) return;
-    const key = 'jd.fold.' + (h.textContent || '').trim().slice(0, 16);
+    const key = 'jd.fold2.' + (h.textContent || '').trim().slice(0, 16);
     const btn = document.createElement('span');
     btn.className = 'fold';
     btn.textContent = '▾';
     h.appendChild(btn);
-    if (localStorage.getItem(key) === '1') { card.classList.add('collapsed'); btn.textContent = '▸'; }
+    const saved = localStorage.getItem(key);
+    const col = saved === null ? !!card.closest('#aiKb') : saved === '1';
+    if (col) { card.classList.add('collapsed'); btn.textContent = '▸'; }
     h.addEventListener('click', ev => {
       if (ev.target.closest('button,input,a,.right')) return;
-      const col = card.classList.toggle('collapsed');
-      btn.textContent = col ? '▸' : '▾';
-      try { localStorage.setItem(key, col ? '1' : '0'); } catch {}
+      const c = card.classList.toggle('collapsed');
+      btn.textContent = c ? '▸' : '▾';
+      try { localStorage.setItem(key, c ? '1' : '0'); } catch {}
     });
   });
 }
@@ -1846,8 +1902,12 @@ async function init() {
 
   // 常用城市（初始为空，选过才出现）
   S.favCities = Array.isArray(st.cfg.favCities) ? st.cfg.favCities : [];
-  S.city = st.cfg.city || '';
-  $('cityCur').textContent = S.city || '未选择';
+  // 多城市：优先读 cities 队列，老配置只有 city 时按单城市处理
+  S.cityQueue = Array.isArray(st.cfg.cities) && st.cfg.cities.length
+    ? st.cfg.cities.filter(n => S.allCities.some(c => c.name === n)).slice(0, MAX_CITIES)
+    : (st.cfg.city ? [st.cfg.city] : []);
+  S.city = S.cityQueue[0] || '';
+  $('cityCur').textContent = cityLabel();
   renderCityList('');
 
   renderTasks(st.tasks);
@@ -1975,22 +2035,22 @@ function bind() {
     const label = b.querySelector('.aigen-t') || b;
     b.disabled = true;
     label.textContent = '生成中…';
-    $('aiKwTip').textContent = '正在读简历生成…';
+    kwTip('正在读简历生成…');
     try {
       const r = await bridge.agentGenerateKeywords();
       if (r && r.ok && (r.text || (r.keywords || []).length)) {
         $('kwInput').value = r.text || (r.keywords || []).join(' ');
         const w = $('kwWrap');
         if (w.classList.contains('hide')) { w.classList.remove('hide'); $('kwToggle').textContent = '收起'; }
-        $('aiKwTip').textContent = `已填入 ${(r.keywords || []).length} 个（${r.source === 'ai' ? 'AI 生成' : '本地档案'}${r.msg ? ' · ' + r.msg : ''}）`;
+        kwTip(`已填入 ${(r.keywords || []).length} 个（${r.source === 'ai' ? 'AI 生成' : '本地档案'}${r.msg ? ' · ' + r.msg : ''}）`);
         if (S.cfg) { S.cfg.keywords = parseKeywords($('kwInput').value); bridge.saveCfg(S.cfg); }
         toast('已根据简历生成检索关键词');
       } else {
-        $('aiKwTip').textContent = (r && r.msg) || '生成失败';
+        kwTip((r && r.msg) || '生成失败');
         toast((r && r.msg) || '生成失败');
       }
     } catch (e) {
-      $('aiKwTip').textContent = e.message || '生成失败';
+      kwTip(e.message || '生成失败');
     } finally {
       b.disabled = false;
       label.textContent = 'AI 生成';
