@@ -87,6 +87,7 @@ const DEFAULT_CFG = {
   favCities: [],       // 常用城市（用户选过的）
   updateUrl: 'https://jiandidi.oss-cn-shenzhen.aliyuncs.com/latest.json',  // 更新清单（阿里云 OSS），可在 update-source.json 里覆盖
   delayMs: 900,
+  collectJd: true,     // 采集阶段顺手把岗位 JD 抓下来（后台标签逐条读详情页），投递时直接用这份 JD 写开场白
 };
 
 /** 关键词四个平台共用：统一到 cfg.keywords，并回写四个旧字段 */
@@ -782,6 +783,7 @@ function trimItem(x) {
   if (x.applied != null) o.applied = !!x.applied;
   if (x.isIntern != null) o.isIntern = !!x.isIntern;
   if (x.score != null) o.score = Number(x.score) || 0;
+  if (x.jd) o.jdBrief = s(x.jd, 300);   // 存档只留个预览，完整 JD 在采集/投递时用内存里的
   return o;
 }
 
@@ -979,7 +981,7 @@ const BOSS_SEL_JS = `(()=>{
     if(seen.has(id)){ stat.dup++; continue; } seen.add(id);
     let p=a; for(let i=0;i<4;i++) if(p.parentElement) p=p.parentElement;
     const lines=(p.innerText||'').split('\\n').map(s=>s.trim()).filter(Boolean);
-    out.push({id,lines:lines.slice(0,9)});
+    out.push({id,href:h,lines:lines.slice(0,9)});
   }
   return JSON.stringify({items:out,stat});})()`;
 
@@ -1052,7 +1054,7 @@ function parseBossCard(x) {
   const co = rest.find(l => BOSS_CO_RE.test(l) && !BOSS_EDU_RE.test(l) && !BOSS_EXP_RE.test(l)
     && !BOSS_AREA_RE.test(l) && l !== area && l !== edu) || '';
   const exp = isIntern ? '实习' : (expLine || '');
-  return { id: x.id, title, sal, exp, edu, co, area, isIntern };
+  return { id: x.id, href: x.href || '', title, sal, exp, edu, co, area, isIntern };
 }
 
 const CITYRE = /(南宁|柳州|桂林|北海|玉林|梧州|钦州|贵港|百色|河池|来宾|崇左|贺州|防城港|北京|上海|广州|深圳|杭州|成都|南京|武汉|西安|苏州|厦门|长沙|重庆|天津|合肥|郑州|青岛|大连|福州|无锡|东莞|佛山|宁波|济南|珠海|南昌)/;
@@ -1071,6 +1073,76 @@ function scoreBoss(r) {
   if (/AI|人工智能|大数据/.test(r.title)) s += 10;
   if (/开发|研发|软件|程序员|FDE|解决方案/.test(r.title)) s += 8;
   return s;
+}
+
+// ------------------------------------------------------------------ 采集阶段抓 JD
+// 列表卡片只有标题/薪资/公司，JD 正文要点进详情页才有。
+// 这里另开一个后台标签逐条打开详情页读正文（不占用当前搜索页，也不动用户正在看的标签），
+// 抓到的 JD 挂在 job.jd 上：投递时直接拿来写开场白，不用再临时去详情页读一遍。
+const JD_CAPTURE_MAX = 60;   // 单轮采集最多抓这么多条，防止关键词很宽时卡太久
+
+function bossDetailUrl(job) {
+  const base = `https://www.zhipin.com/job_detail/${job.id}.html`;
+  try {
+    const m = /[?&]securityId=([^&#]+)/.exec(String(job.href || ''));
+    if (m) return `${base}?securityId=${m[1]}`;
+  } catch {}
+  return base;
+}
+
+async function captureJds(cdp, jobs, { limit = JD_CAPTURE_MAX, onProgress = null } = {}) {
+  const todo = jobs.filter(j => j && j.id && !j.jd).slice(0, limit);
+  const skipped = Math.max(0, jobs.length - todo.length);
+  if (!todo.length) return { ok: 0, fail: 0, skipped, why: '' };
+  let targetId = '', sessionId = '';
+  let okN = 0, failN = 0, why = '';
+  try {
+    ({ targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', background: true }, null));
+    ({ sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true }, null));
+    try { await cdp.send('Page.enable', {}, sessionId, 8000); } catch {}
+    const ev = async expr => {
+      const r = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true }, sessionId, 12000);
+      if (r.exceptionDetails) return undefined;
+      return r.result ? r.result.value : undefined;
+    };
+    for (let i = 0; i < todo.length; i++) {
+      if (STOP_FLAG) { why = '已手动停止'; break; }
+      const job = todo[i];
+      try {
+        await cdp.send('Page.navigate', { url: bossDetailUrl(job) }, sessionId, 15000);
+        // 显式等待 JD 出现：轮询到正文够长就收，不靠固定 sleep
+        let info = null;
+        for (let k = 0; k < 14; k++) {
+          await sleep(350);
+          try { info = JSON.parse((await ev(BOSS_JD_JS)) || '{}') || {}; } catch { info = null; }
+          if (info && info.jd && info.jd.length >= 60) break;
+          if (k === 5 || k === 10) {
+            // 被踢到登录页 / 验证码页：继续跑也是白跑，直接收手
+            const u = String((await ev('location.href + "|" + document.title')) || '');
+            if (/login|passport|verify|captcha|安全验证|验证/i.test(u)) { why = '登录失效或被验证码拦截'; break; }
+          }
+        }
+        if (why) break;
+        if (info && info.jd && info.jd.length >= 60) {
+          job.jd = info.jd;
+          // 列表页偶尔缺字段，详情页有就补上（不覆盖已有值）
+          if (!job.sal && info.sal) job.sal = info.sal;
+          if (!job.co && info.co) job.co = info.co;
+          okN++;
+        } else failN++;
+      } catch (e) {
+        failN++;
+      }
+      if (onProgress) onProgress(i + 1, todo.length);
+      await sleep(420);   // 逐条之间留一点间隔，别让请求太密
+    }
+  } catch (e) {
+    why = e.message.slice(0, 50);
+  } finally {
+    if (sessionId) { try { await cdp.send('Target.detachFromTarget', { sessionId }, null, 4000); } catch {} }
+    if (targetId) { try { await cdp.send('Target.closeTarget', { targetId }, null, 4000); } catch {} }
+  }
+  return { ok: okN, fail: failN, skipped, why };
 }
 
 
@@ -1371,6 +1443,22 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
     taskPool(pool);
     await sleep(600);
   }
+  // 采集完列表，把新岗位的 JD 一并抓下来（后台标签逐条读详情页）
+  if (pool.size && cfg.collectJd !== false) {
+    const need = [...pool.values()].filter(j => !j.jd && !applied.has(j.id));
+    if (need.length) {
+      logPart(C.d(`  抓取 ${need.length} 个岗位的 JD ... `));
+      let lastShown = 0;
+      const r = await captureJds(cdp, need, {
+        onProgress: (i, n) => {
+          if (n > 10 && i - lastShown >= 10) { lastShown = i; logPart(C.d(`${i}/${n} `)); }
+        },
+      });
+      if (r.ok) ok(`已抓 ${r.ok} 条` + (r.fail ? `，${r.fail} 条没抓到（投递时在详情页补读）` : '') + (r.skipped ? `，超上限 ${r.skipped} 条未抓` : ''));
+      else warn((r.why ? `抓取中断：${r.why}` : '一条都没抓到') + '，投递时在详情页补读');
+      taskPool(pool);
+    }
+  }
   if (!pool.size) {
     // 一条都没采到，很可能是登录态在采集途中失效（页面被顶到登录页），先等用户登录再来一轮
     if (!_retry && (await loginPending(cdp) || await captchaPending(cdp))) {
@@ -1429,7 +1517,8 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
   if (cfg.dryRun) {
     ok(`试运行：只采不投，命中 ${todo.length} 个候选`);
     for (const j of todo.slice(0, 20)) {
-      log(C.d(`   · ${j.title}｜${j.co || ''}｜${j.sal || ''}${j.isIntern ? '｜实习' : ''}${j.wide ? '｜补采' : ''}`));
+      const jdTag = j.jd ? `｜JD ${j.jd.length}字：${String(j.jd).replace(/\s+/g, ' ').slice(0, 46)}…` : '｜未抓到 JD';
+      log(C.d(`   · ${j.title}｜${j.co || ''}｜${j.sal || ''}${j.isIntern ? '｜实习' : ''}${j.wide ? '｜补采' : ''}${jdTag}`));
     }
     if (todo.length > 20) log(C.d(`   …其余 ${todo.length - 20} 个略`));
     return { sent: [], failed: [], skipped: todo.length, total: todo.length, dry: true };
@@ -1454,10 +1543,16 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
         if (btn === '继续沟通') applied.add(job.id);
         continue;
       }
-      // 趁还停在详情页把 JD 抓下来：点「立即沟通」后页面会跳走，届时就没得读了
-      // 开场白没开就跳过这一步，完全走平台默认流程
+      // 开场白用 JD：采集阶段已经抓到的直接用；没抓到的趁还停在详情页补读一次
+      // （点「立即沟通」后页面会跳走，届时就没得读了）。开场白没开就跳过，走平台默认流程。
       let jdInfo = {};
-      if (greetAi) { try { jdInfo = JSON.parse((await cdp.eval(BOSS_JD_JS)) || '{}') || {}; } catch {} }
+      if (greetAi) {
+        if (job.jd && String(job.jd).trim().length >= 60) {
+          jdInfo = { jd: job.jd, title: job.title, sal: job.sal, co: job.co };
+        } else {
+          try { jdInfo = JSON.parse((await cdp.eval(BOSS_JD_JS)) || '{}') || {}; } catch {}
+        }
+      }
       // 记下当前已开的标签页：点「立即沟通」后 BOSS 会新开一个聊天标签，
       // 稍后要认准「这一个新标签」发开场白（别发到用户自己开着的聊天页），发完再关掉
       let pageIds0 = [];
