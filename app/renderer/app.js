@@ -1152,6 +1152,13 @@ bridge.on('pool:error', msg => {
   toast(msg || '采集出错');
 });
 
+// 正常拦截（有任务在跑 / 正在补全 / 没勾选…）：只提示，不把状态灯打成「出错」
+bridge.on('pool:notice', msg => {
+  newLine(`\x1b[33m  ! ${msg}\x1b[0m`);
+  $('footMsg').textContent = msg || '';
+  toast(msg || '');
+});
+
 bridge.on('run:done', r => {
   setRunning(false);
   S.prog = 100;
@@ -2242,6 +2249,8 @@ function syncSelUI() {
   if (gr) { gr.textContent = n ? `生成开场白 (${n})` : '生成开场白'; gr.disabled = P.busy || !n; }
   if (rp) { rp.textContent = n ? `核查舆情 (${n})` : '核查舆情'; rp.disabled = P.busy || !n; }
   if (ap) { ap.textContent = n ? `投递选中 (${n})` : '投递选中'; ap.disabled = P.busy || S.running || !n; }
+  const rm = $('poolRemoveBtn');
+  if (rm) { rm.textContent = n ? `删除选中 (${n})` : '删除选中'; rm.disabled = P.busy || S.running || !n; }
   const all = $('poolSelAll');
   if (all) {
     const ids = P.jobs.filter(j => j.status !== 'applied').map(j => j.id);
@@ -2719,6 +2728,34 @@ function renderJobModal(j) {
 
 /* ---------------- 补全池里缺的公司名 / JD ---------------- */
 let FILLING = false;
+
+// 从岗位池删除：详情里删单个，工具栏删勾选的一批
+async function runRemove(ids, opts) {
+  opts = opts || {};
+  const list = (ids || []).map(String).filter(Boolean);
+  if (!list.length) { toast('先勾选要删除的岗位'); return false; }
+  if (S.running) { toast('有任务正在运行，等它结束再删'); return false; }
+  let title = '';
+  if (opts.single) {
+    const j = P.jobs.find(x => x.id === list[0]) || {};
+    title = j.title || '这个岗位';
+    if (!window.confirm(`确认从岗位池删除「${title}」？\n\n只删池里的记录：BOSS 上的投递状态、已投历史、历史任务都不动。`)) return false;
+  } else if (!window.confirm(`确认从岗位池删除选中的 ${list.length} 个岗位？\n\n只删池里的记录：BOSS 上的投递状态、已投历史、历史任务都不动。`)) return false;
+  try {
+    const r = await bridge.poolRemove(list);
+    if (!r || !r.ok) { toast((r && r.msg) || '删除失败'); return false; }
+    list.forEach(id => P.sel.delete(id));
+    if (opts.single && P.curId && P.curId === list[0]) {
+      P.curId = '';
+      $('poolDetail').classList.add('hide');
+      document.querySelectorAll('#poolList .prow').forEach(el => el.classList.remove('on'));
+    }
+    await poolRefresh(false);
+    toast(opts.single ? `已删除「${title}」` : `已从岗位池删除 ${r.removed || list.length} 个岗位`);
+    return true;
+  } catch (e) { toast('删除失败：' + (e.message || e)); return false; }
+}
+
 async function runFill() {
   if (FILLING) return;
   if (S.running) { toast('有任务在跑，先等它结束'); return; }
@@ -2883,6 +2920,8 @@ function initPoolUI() {
     else if ($('pdGreetText').value.trim()) $('pdGreetState').textContent = '有改动，记得保存';
   });
   $('poolFillBtn').addEventListener('click', () => runFill());
+  $('poolRemoveBtn').addEventListener('click', () => runRemove([...P.sel]));
+  $('pdDelBtn').addEventListener('click', () => { if (P.curId) runRemove([P.curId], { single: true }); });
   $('jmClose').addEventListener('click', () => closeJobModal());
   $('jobModal').addEventListener('click', e => { if (e.target === $('jobModal')) closeJobModal(); });
   document.addEventListener('keydown', e => {

@@ -61,7 +61,7 @@ const filterJobs = f => {
 };
 const base = {
   state: async () => ({
-    version: '1.2.24-selftest',
+    version: '1.2.25-selftest',
     cfg: { city: '广州', cities: ['广州'], favCities: ['广州', '南宁'], keywords: ['前端开发'], bossKeywords: ['前端开发'], bossMax: 5, bossType: 'intern' },
     cities, allCities: cities,
     counts: { boss: 0, nowcoder: 0, zhilian: 0, liepin: 0 },
@@ -115,6 +115,14 @@ const base = {
     ? { ok: true, job: JOB_DETAIL }
     : { ok: false, msg: '岗位池里已经没有这条记录了' }),
   poolFill: async () => ({ ok: true, total: 0, fixed: 0, msg: '池里没有缺公司名 / JD 的岗位' }),
+  poolRemove: async ids => {
+    const list = (Array.isArray(ids) ? ids : [ids]).map(String).filter(Boolean);
+    calls.remove = calls.remove || [];
+    calls.remove.push(list.slice());
+    const before = JOBS.length;
+    JOBS = JOBS.filter(j => !list.includes(j.id));
+    return { ok: true, removed: before - JOBS.length };
+  },
   tasks: async () => TASKS.map(t => JSON.parse(JSON.stringify(t))),
   getTask: async id => {
     const t = TASKS.find(x => x.id === String(id));

@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('api', {
   poolApply: ids => ipcRenderer.send('pool:apply', { ids: ids || [] }),
   poolJob: id => ipcRenderer.invoke('pool:job', id),
   poolFill: opts => ipcRenderer.invoke('pool:fill', opts || {}),
+  poolRemove: ids => ipcRenderer.invoke('pool:remove', ids || []),
 
   // 版本更新
   checkUpdate: () => ipcRenderer.invoke('update:check'),  downloadUpdate: v => ipcRenderer.invoke('update:download', v),
@@ -64,7 +65,7 @@ contextBridge.exposeInMainWorld('api', {
 
   // 事件订阅
   on: (channel, cb) => {
-    const allow = ['log', 'log:append', 'state', 'run:done', 'run:error', 'pool:done', 'pool:error', 'pool:event', 'update:available', 'update:progress', 'update:noclose'];
+    const allow = ['log', 'log:append', 'state', 'run:done', 'run:error', 'pool:done', 'pool:error', 'pool:event', 'pool:notice', 'update:available', 'update:progress', 'update:noclose'];
     if (!allow.includes(channel)) return () => {};
     const fn = (e, payload) => cb(payload);
     ipcRenderer.on(channel, fn);

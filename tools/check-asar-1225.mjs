@@ -31,9 +31,13 @@ const checks = [
   ['html: 岗位池页签/按钮', html.includes('data-tab="pool"') && html.includes('id="poolRepBtn"') && html.includes('id="poolApplyBtn"') && html.includes('id="aiBochaKey"')],
   ['html 1.2.23: 直接投递 / 补全信息 / 岗位快照弹窗', html.includes('id="pdApplyBtn"') && html.includes('id="poolFillBtn"') && html.includes('id="jobModal"')],
   ['html 1.2.24: 左侧栏整栏收起按钮', html.includes('id="sideFoldBtn"') && html.includes('class="sidefold"')],
+  ['html 1.2.25: 删除选中 / 详情删除', html.includes('id="poolRemoveBtn"') && html.includes('id="pdDelBtn"')],
   ['renderer: 舆情/投递函数', appJs.includes('runRep') && appJs.includes('runPoolApply') && appJs.includes('renderPdRep')],
   ['renderer 1.2.23: 单投/补全/任务类型/快照', appJs.includes('applyCurrentJob') && appJs.includes('runFill') && appJs.includes('TASK_MODES') && appJs.includes('renderJobModal')],
   ['renderer 1.2.24: 左侧栏整栏收起', appJs.includes('initSideCollapse') && appJs.includes('jd_side_collapsed') && appJs.includes('side-collapsed')],
+  ['renderer 1.2.25: 删除逻辑 + 温和提示', appJs.includes('runRemove') && appJs.includes('poolRemove') && appJs.includes('pool:notice')],
+  ['main 1.2.25: pool:remove 通道', mainJs.includes('pool:remove') && mainJs.includes("emit('pool:notice'")],
+  ['preload 1.2.25: poolRemove + notice 事件', preload.includes('poolRemove') && preload.includes('pool:notice')],
   ['core 里没有博查 Key 明文', !core.includes('sk-fefc5947')],
 ];
 let bad = 0;

@@ -298,6 +298,17 @@ ipcMain.handle('pool:job', (e, id) => {
   } catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
 });
 
+// 岗位池：删掉单个 / 批量删（只删池里的记录；applied_history 与历史任务不动）
+ipcMain.handle('pool:remove', (e, ids) => {
+  try {
+    if (running) return { ok: false, msg: '有任务正在运行，等它结束再删' };
+    const list = (Array.isArray(ids) ? ids : [ids]).map(String).filter(Boolean);
+    if (!list.length) return { ok: false, msg: '没有要删除的岗位' };
+    const removed = core.poolApi.remove(list);
+    return { ok: true, removed };
+  } catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
+});
+
 // 补全池里缺的公司名 / JD（老数据用；逐条开后台标签读详情页）
 ipcMain.handle('pool:fill', async (e, opts) => {
   opts = opts || {};
@@ -336,11 +347,12 @@ ipcMain.handle('pool:rep', async (e, ids) => {
 });
 
 ipcMain.on('pool:apply', async (evt, opts) => {
-  if (running) { emit('pool:error', '任务正在运行中'); return; }
-  if (filling) { emit('pool:error', '正在补全公司名，等它补完再投'); return; }
+  // 「有任务在跑 / 正在补全」这类是正常拦截，不该把状态灯打成「出错」
+  if (running) { emit('pool:notice', '有任务正在运行，等它结束再投'); return; }
+  if (filling) { emit('pool:notice', '正在补全公司名 / JD，等它补完再投'); return; }
   opts = opts || {};
   const ids = (Array.isArray(opts.ids) ? opts.ids : []).map(String).filter(Boolean);
-  if (!ids.length) { emit('pool:error', '先勾选要投递的岗位'); return; }
+  if (!ids.length) { emit('pool:notice', '先勾选要投递的岗位'); return; }
   const jobs = [];
   for (const id of ids) {
     const j = core.poolApi.get(id);
@@ -419,15 +431,15 @@ ipcMain.on('pool:apply', async (evt, opts) => {
 });
 
 ipcMain.on('pool:collect', async (evt, opts) => {
-  if (running) { emit('pool:error', '任务正在运行中'); return; }
-  if (filling) { emit('pool:error', '正在补全公司名，等它补完再采集'); return; }
+  if (running) { emit('pool:notice', '有任务正在运行，等它结束再采集'); return; }
+  if (filling) { emit('pool:notice', '正在补全公司名 / JD，等它补完再采集'); return; }
   opts = opts || {};
   const kws = Array.isArray(opts.keywords) ? opts.keywords.map(s => String(s).trim()).filter(Boolean) : [];
-  if (!kws.length) { emit('pool:error', '还没有填写检索关键词 —— 在左侧「检索关键词」里填几个，用空格分隔'); return; }
+  if (!kws.length) { emit('pool:notice', '还没有填写检索关键词 —— 在左侧「检索关键词」里填几个，用空格分隔'); return; }
   const q = (Array.isArray(opts.cities) ? opts.cities : []).map(x => String(x || '').trim()).filter(Boolean);
   if (opts.city) q.unshift(String(opts.city).trim());
   const cities = [...new Set(q)].slice(0, 6);
-  if (!cities.length) { emit('pool:error', '请先选择城市'); return; }
+  if (!cities.length) { emit('pool:notice', '请先选择城市'); return; }
 
   running = true;
   stopRequested = false;

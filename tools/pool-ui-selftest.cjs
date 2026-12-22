@@ -221,6 +221,33 @@ app.whenReady().then(async () => {
   r = await js(`switchTab('pool'); await new Promise(x=>setTimeout(x,300)); return { pane: !$('panePool').classList.contains('hide') };`);
   ck('回到岗位池页签', r.pane, r);
 
+  // 20) 删除：详情里删单个
+  r = await js(`document.querySelector('#poolList .prow[data-id="j3"]').click(); await new Promise(x=>setTimeout(x,150));
+    const n0 = (window.__poolCalls.remove || []).length;
+    window.confirm = () => false; $('pdDelBtn').click(); await new Promise(x=>setTimeout(x,150));
+    const cancel = { calls: (window.__poolCalls.remove || []).length, rows: document.querySelectorAll('#poolList .prow').length };
+    window.confirm = () => true; $('pdDelBtn').click(); await new Promise(x=>setTimeout(x,450));
+    return { n0, cancel, calls: (window.__poolCalls.remove || []).slice(-1)[0],
+      rows: document.querySelectorAll('#poolList .prow').length,
+      hasJ3: !!document.querySelector('#poolList .prow[data-id="j3"]'),
+      detailHidden: $('poolDetail').classList.contains('hide') };`);
+  ck('详情「删除」：取消不删、确认后删掉这条并收起详情',
+    r.cancel.calls === r.n0 && r.cancel.rows === 3
+      && Array.isArray(r.calls) && r.calls.length === 1 && r.calls[0] === 'j3'
+      && r.rows === 2 && !r.hasJ3 && r.detailHidden, r);
+
+  // 21) 删除：勾选批量删
+  r = await js(`$('poolSelAll').checked = true; $('poolSelAll').dispatchEvent(new Event('change')); await new Promise(x=>setTimeout(x,120));
+    const before = { n: P.sel.size, btn: $('poolRemoveBtn').textContent, dis: $('poolRemoveBtn').disabled };
+    window.confirm = () => true; $('poolRemoveBtn').click(); await new Promise(x=>setTimeout(x,500));
+    return { before, calls: (window.__poolCalls.remove || []).slice(-1)[0],
+      rows: document.querySelectorAll('#poolList .prow').length, sel: P.sel.size,
+      empty: !$('poolEmpty').classList.contains('hide'), label: $('poolRemoveBtn').textContent };`);
+  ck('勾选后「删除选中 (N)」可点，确认后整批删掉并清空勾选',
+    r.before.btn === '删除选中 (2)' && r.before.dis === false
+      && Array.isArray(r.calls) && r.calls.length === 2 && r.rows === 0 && r.sel === 0 && r.empty
+      && r.label === '删除选中', r);
+
   // 9) 空池态
   r = await js(`window.__setJobs([]); await poolRefresh(false); await new Promise(x=>setTimeout(x,150));
     return { empty: !$('poolEmpty').classList.contains('hide'), txt: $('poolEmpty').textContent.trim().slice(0, 20) };`);

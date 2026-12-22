@@ -262,6 +262,7 @@
         <button class="ghost sm" id="poolGreetBtn" disabled title="给勾选的岗位各生成一条开场白（可在详情里改）">生成开场白</button>
         <button class="ghost sm" id="poolRepBtn" disabled title="对勾选岗位的公司查近 2 年公开负面（博查搜索 + 模型判读，按公司去重，24 小时内不重复查）">核查舆情</button>
         <button class="ghost sm poolapply" id="poolApplyBtn" disabled title="只投勾选的岗位（逐个进详情页点沟通并发开场白）">投递选中</button>
+        <button class="ghost sm poolremove" id="poolRemoveBtn" disabled title="把勾选的岗位从岗位池里删掉（只删池里的记录，不动已投历史和任务记录）">删除选中</button>
         <span class="pcount" id="poolCount"></span>
         <span class="pgrow"></span>
         <button class="ghost sm" id="poolFillBtn" title="把池里缺公司名 / JD 的岗位逐条打开详情页补全（后台标签，不影响你正在看的页）">补全信息</button>
@@ -272,6 +273,7 @@
         <div class="pooldetail hide" id="poolDetail">
           <div class="pdhead">
             <div class="pdtitle" id="pdTitle"></div>
+            <button class="link sm danger" id="pdDelBtn" title="把这个岗位从岗位池里删掉">删除</button>
             <button class="link sm" id="pdClose">收起</button>
           </div>
           <div class="pdmeta" id="pdMeta"></div>
