@@ -1969,6 +1969,190 @@ function parseNkCompany(title) {
   return '';
 }
 
+// 牛客详情页 JD：页面没有稳定的容器类名，但正文里「岗位职责/职位描述」到页面底部提示之间就是 JD
+const NK_JD_JS = `(()=>{
+  const t=String(document.body.innerText||'');
+  let jd='', start='';
+  const m=/(岗位职责|职位描述|工作职责|岗位描述|工作内容|职位介绍)/.exec(t);
+  if(m){
+    start=m[1];
+    let s=t.slice(m.index);
+    const e=/(牛客安全提示|公司信息|公司介绍|查看其他|笔试题目|面试经验|推荐职位|相似职位|工作地址|公司地址)/.exec(s.slice(10));
+    if(e && e.index>30) s=s.slice(0, e.index+10);
+    jd=s.trim();
+  }
+  const seg=String(document.title||'').split('_').map(x=>x.trim()).filter(Boolean);
+  const title=seg.length>=2?seg[0]:String(document.title||'');
+  const head=t.slice(0,600);
+  const guest=head.includes('登录 / 注册')||head.includes('登录/注册');
+  return JSON.stringify({jd:jd.slice(0,3000),title,start,guest});
+})()`;
+
+/** 后台标签逐条打开牛客详情页抓 JD（未登录也能看到正文；登录失效/验证码自动收手） */
+async function captureNkJds(cdp, jobs, { limit = JD_CAPTURE_MAX, onProgress = null } = {}) {
+  const todo = (jobs || []).filter(j => j && j.id && !j.jd).slice(0, limit);
+  const skipped = Math.max(0, (jobs || []).length - todo.length);
+  if (!todo.length) return { ok: 0, fail: 0, skipped, why: '' };
+  let targetId = '', sessionId = '';
+  let okN = 0, failN = 0, why = '';
+  try {
+    ({ targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', background: true }, null));
+    ({ sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true }, null));
+    try { await cdp.send('Page.enable', {}, sessionId, 8000); } catch {}
+    const ev = async expr => {
+      const r = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true }, sessionId, 12000);
+      if (r.exceptionDetails) return undefined;
+      return r.result ? r.result.value : undefined;
+    };
+    for (let i = 0; i < todo.length; i++) {
+      if (STOP_FLAG) { why = '已手动停止'; break; }
+      const job = todo[i];
+      try {
+        const url = job.url || `https://www.nowcoder.com/jobs/detail/${job.id}`;
+        await cdp.send('Page.navigate', { url }, sessionId, 15000);
+        let info = null;
+        for (let k = 0; k < 16; k++) {
+          await sleep(380);
+          try { info = JSON.parse((await ev(NK_JD_JS)) || '{}') || {}; } catch { info = null; }
+          if (info && info.jd && info.jd.length >= 60) break;
+          if (k === 6 || k === 11) {
+            const u = String((await ev('location.href + "|" + document.title')) || '');
+            if (/login|passport|verify|captcha/i.test(u)) { why = '登录失效或被验证码拦截'; break; }
+          }
+        }
+        if (why) break;
+        if (info && info.jd && info.jd.length >= 60) {
+          job.jd = info.jd;
+          if (info.title && !job.title) job.title = info.title;
+          if (!job.co) { const co = parseNkCompany(info.title || ''); if (co) job.co = co; }
+          okN++;
+        } else failN++;
+      } catch (e) { failN++; }
+      if (onProgress) onProgress(i + 1, todo.length);
+      await sleep(400);
+    }
+  } catch (e) {
+    why = e.message.slice(0, 50);
+  } finally {
+    if (sessionId) { try { await cdp.send('Target.detachFromTarget', { sessionId }, null, 4000); } catch {} }
+    if (targetId) { try { await cdp.send('Target.closeTarget', { targetId }, null, 4000); } catch {} }
+  }
+  return { ok: okN, fail: failN, skipped, why };
+}
+
+/** 牛客采集条目 → 岗位池入库格式 */
+function nkPoolJob(x, cityName, typeLabel, typeKey) {
+  const raw = String(x.t || '');
+  let title = raw.replace(/^(实习|校招|社招|全职)\s*[|｜]\s*/, '');
+  const cut = title.search(/\d+\s*-\s*\d+元|薪资面议|\d+-\d+K/);
+  if (cut > 0) title = title.slice(0, cut).trim();
+  const city = (raw.match(CITYRE) || [])[1] || ((x.card || '').match(CITYRE) || [])[1] || x.city || cityName || '';
+  const sal = (raw.match(/(\d+-\d+元\/天|薪资面议|\d+-\d+K)/) || [])[1] || '';
+  const isIntern = /实习/.test(raw) || /实习/.test(x.card || '') || typeKey === 'intern';
+  return {
+    id: x.id, title: title || raw, co: x.co || '', sal: sal || '',
+    city, exp: typeLabel || '', edu: '', isIntern, kw: x.kw || '',
+    href: x.url || `https://www.nowcoder.com/jobs/detail/${x.id}`,
+    platform: 'nk', jd: x.jd || '',
+  };
+}
+
+/** 牛客单个岗位投递：详情页 → 立即申请 → 弹窗选意向城市 → 投递简历 → 校验按钮变成已投递/继续沟通 */
+async function nkApplyOne(cdp, job) {
+  await cdp.goto(`https://www.nowcoder.com/jobs/detail/${job.id}`, 3200);
+  const head = JSON.parse(await cdp.eval(`(()=>{
+    const b=[...document.querySelectorAll('button')]
+      .find(x=>/立即申请|继续沟通|已投递|已申请|停止投递/.test(x.innerText||'')&&x.offsetParent!==null);
+    return JSON.stringify({btn:b?b.innerText.trim():'NOBTN', title:document.title||''});})()`) || '{}');
+  const btn = head.btn;
+  if (!job.co || job.co === '—') {
+    const co = parseNkCompany(head.title);
+    if (co) job.co = co;
+  }
+  if (/继续沟通|已投递|已申请/.test(btn)) return { dup: true };
+  if (btn !== '立即申请') return { miss: true, why: '按钮=' + btn };
+
+  await cdp.eval(`(()=>{const b=[...document.querySelectorAll('button')]
+    .find(x=>(x.innerText||'').trim()==='立即申请'&&x.offsetParent!==null);
+    if(b){b.scrollIntoView({block:'center'});b.click();}})()`);
+  await sleep(2400);
+
+  // 专场招聘 → 只能走网申
+  const kind = await cdp.eval(`(()=>{
+    const dls=[...document.querySelectorAll('.el-dialog')].filter(d=>d.offsetParent!==null);
+    if(!dls.length)return 'NO_DLG';
+    const txt=(dls[dls.length-1].innerText||'').replace(/\\s+/g,' ');
+    if(/专场招聘|请选择志愿|直达官网/.test(txt))return 'SPECIAL';
+    return 'NORMAL';})()`);
+  if (kind === 'SPECIAL') return { miss: true, why: '专场招聘需网申' };
+
+  // 意向城市必填
+  await cdp.eval(`(()=>{const dls=[...document.querySelectorAll('.el-dialog')].filter(d=>d.offsetParent!==null);
+    if(!dls.length)return;const dl=dls[dls.length-1];
+    const sels=[...dl.querySelectorAll('.el-select')];
+    const empty=sels.find(s=>!((s.querySelector('.el-select__selected-item')||{innerText:''}).innerText||'').trim());
+    if(empty)empty.click();})()`);
+  await sleep(1100);
+  await cdp.eval(`(()=>{const ps=[...document.querySelectorAll('.el-select-dropdown__item')].filter(x=>x.offsetParent!==null);
+    if(!ps.length)return;const txt=x=>(x.innerText||'').trim();
+    for(const c of ['南宁','广州','深圳','上海','北京','杭州']){
+      const hit=ps.find(p=>txt(p).includes(c)); if(hit){hit.click();return;}}
+    ps[0].click();})()`);
+  await sleep(800);
+
+  const NK_SUBMIT_JS = `(()=>{const dls=[...document.querySelectorAll('.el-dialog')].filter(d=>d.offsetParent!==null);
+    const dl=dls[dls.length-1]||document;
+    const b=[...dl.querySelectorAll('button')].filter(x=>(x.innerText||'').trim()==='投递简历'&&x.offsetParent!==null).pop();
+    if(!b)return 'NO_BTN';
+    if(b.disabled||b.classList.contains('is-disabled'))return 'DISABLED';
+    b.click();return 'CLICKED';})()`;
+  const sub = await cdp.eval(NK_SUBMIT_JS);
+  await sleep(2800);
+
+  // 未登录会弹登录框：停下等用户登录，登录完自动重投一次
+  if (await loginPending(cdp) || await captchaPending(cdp)) {
+    if (!(await waitForLogin(cdp, '牛客网'))) return { abort: true, why: '等待登录超时' };
+    await sleep(1500);
+    await cdp.eval(NK_SUBMIT_JS);
+    await sleep(3000);
+  }
+
+  const after = await cdp.eval(`(()=>{const b=[...document.querySelectorAll('button')]
+    .find(x=>/立即申请|继续沟通|已投递|停止投递/.test(x.innerText||''));
+    return b?b.innerText.trim():'NONE';})()`);
+  if (/继续沟通|已投递|已申请/.test(after)) return { ok: true };
+  return { fail: true, why: `提交=${sub} 结果=${after}` };
+}
+
+/** 精准投递 · 牛客只采集不入投：按城市顺序采集（列表 + JD）→ 写入岗位池；不选城市 = 全国 */
+export async function collectNowcoderCities(cdp, cityNames, cfg, opts = {}) {
+  const list = [];
+  for (const n of (cityNames || [])) {
+    const c = findCity(n);
+    if (c && !list.some(x => x.name === c.name)) list.push(c);
+  }
+  if (!list.length) list.push(null);
+  const max = Number(opts.max) || 0;
+  const onCity = typeof opts.onCity === 'function' ? opts.onCity : null;
+  const acc = { mode: 'collect', added: 0, updated: 0, total: 0, cities: list.map(c => c ? c.name : '全国'), batchIds: [], aborted: false };
+  if (list.length > 1) info(`本轮采集 ${list.length} 个城市：${acc.cities.join(' → ')}（只采不投）`);
+  for (let i = 0; i < list.length; i++) {
+    if (STOP_FLAG) { log(C.y('  已手动停止，剩余城市不再跑')); break; }
+    if (onCity) onCity(list[i] || { name: '全国' }, i, list.length);
+    const c2 = { ...cfg, _collectOnly: true, nkMax: max };
+    const r = await runNowcoder(cdp, c2, list[i], i === 0 ? 0 : 1, null);
+    if (!r) continue;
+    if (r.mode === 'collect') {
+      acc.added += r.added || 0;
+      acc.updated += r.updated || 0;
+      acc.total = r.total || acc.total;
+      if (r.batchId) acc.batchIds.push(r.batchId);
+    }
+    if (r.aborted) { acc.aborted = true; break; }
+  }
+  return acc;
+}
+
 async function runNowcoder(cdp, cfg, cityObj, _retry = 0, seed = null) {
   if (!_retry) { STOP_FLAG = false; ABORTED = false; }
   const hist = loadHist();
@@ -1979,7 +2163,7 @@ async function runNowcoder(cdp, cfg, cityObj, _retry = 0, seed = null) {
   const cityName = cityObj ? String(cityObj.name || '').replace(/[市]$/, '') : '';
   log('');
   log(C.B(`▶ 牛客网 · ${typeLabel}岗${cityName ? ' · ' + cityName : ' · 全国'}`));
-  info(`关键词 ${cfg.nkKeywords.length} 组，目标投递 ${cfg.nkMax > 0 ? cfg.nkMax + " 个" : "不限"}`);
+  info(`关键词 ${cfg.nkKeywords.length} 组，${cfg._collectOnly ? '最多采集' : '目标投递'} ${cfg.nkMax > 0 ? cfg.nkMax + " 个" : "不限"}`);
   info(cityName
     ? `地区限制：${cityName}（用牛客「全部城市」下拉筛选）${edu !== '不限' ? ' · 学历要求 ' + edu : ''}`
     : `地区限制：全国${edu !== '不限' ? ' · 学历要求 ' + edu : ''}`);
@@ -2049,7 +2233,7 @@ async function runNowcoder(cdp, cfg, cityObj, _retry = 0, seed = null) {
       continue;
     }
     let add = 0;
-    for (const x of arr) if (!pool.has(x.id)) { pool.set(x.id, { ...x, kw }); add++; }
+    for (const x of arr) if (!pool.has(x.id)) { pool.set(x.id, { ...x, kw, url: `https://www.nowcoder.com/jobs/detail/${x.id}` }); add++; }
     log(C.d(`${arr.length} 条，新增 ${add}，累计 ${pool.size}`));
     taskPool(pool);
     await sleep(700);
@@ -2067,6 +2251,46 @@ async function runNowcoder(cdp, cfg, cityObj, _retry = 0, seed = null) {
   if (cityName) {
     if (cityOk) info(`城市筛选：已应用「${cityName}」（${cityOk}/${cfg.nkKeywords.length} 个关键词）`);
     else warn('城市下拉没能选上，本轮改为按卡片城市文字过滤');
+  }
+
+  // 采集完列表，把 JD 一并抓下来（后台标签逐条读详情页）
+  if (cfg.collectJd !== false) {
+    const need = [...pool.values()].filter(j => !j.jd && !applied.has(j.id));
+    if (need.length) {
+      logPart(C.d(`  抓取 ${need.length} 个岗位的 JD ... `));
+      let lastShown = 0;
+      const r = await captureNkJds(cdp, need, {
+        onProgress: (i, n) => {
+          if (n > 10 && i - lastShown >= 10) { lastShown = i; logPart(C.d(`${i}/${n} `)); }
+        },
+      });
+      if (r.ok) ok(`已抓 ${r.ok} 条` + (r.fail ? `，${r.fail} 条没抓到` : '') + (r.skipped ? `，超上限 ${r.skipped} 条未抓` : ''));
+      else warn((r.why ? `抓取中断：${r.why}` : '一条都没抓到'));
+      taskPool(pool);
+    }
+  }
+
+  // 采集模式（岗位池 / 精准投递）：只把采到的岗位写进 pool.json，不筛选、不投递
+  if (cfg._collectOnly) {
+    const allJobs = [...pool.values()];
+    let r;
+    try {
+      r = Pool.ingestBatch(allJobs.map(x => nkPoolJob(x, cityName, typeLabel, typeKey)), {
+        city: cityName || '全国',
+        keywords: cfg.nkKeywords || cfg.keywords || [],
+        type: typeKey,
+        label: typeLabel,
+        mode: 'collect',
+        platform: 'nk',
+      }, { appliedIds: applied });
+    } catch (e) {
+      err('写入岗位池失败：' + e.message);
+      return null;
+    }
+    log('');
+    ok(`已写入岗位池：新增 ${r.added} 条，已在池 ${r.updated} 条（池共 ${r.total} 条，其中已投递 ${r.applied} 条）`);
+    info('去「岗位池」页看 JD、做评估后勾选投递');
+    return { mode: 'collect', added: r.added, updated: r.updated, total: r.total, batchId: r.batchId, aborted: false, sent: [], failed: [], skipped: 0 };
   }
 
   // 候选池：普通模式本地不做方向筛选（平台返回什么就投什么）；开了 AI 过滤才交给大模型判同行业
@@ -2129,82 +2353,23 @@ async function runNowcoder(cdp, cfg, cityObj, _retry = 0, seed = null) {
     const job = todo[i];
     const tag = `[${i + 1}/${todo.length}]`;
     try {
-      await cdp.goto(`https://www.nowcoder.com/jobs/detail/${job.id}`, 3200);
-      // 同一次取回按钮与页面标题（标题里带公司名，用于报告的「公司」列）
-      const head = JSON.parse(await cdp.eval(`(()=>{
-        const b=[...document.querySelectorAll('button')]
-          .find(x=>/立即申请|继续沟通|已投递|已申请|停止投递/.test(x.innerText||'')&&x.offsetParent!==null);
-        return JSON.stringify({btn:b?b.innerText.trim():'NOBTN', title:document.title||''});})()`) || '{}');
-      const btn = head.btn;
-      if (!job.co || job.co === '—') {
-        const co = parseNkCompany(head.title);
-        if (co) job.co = co;
-      }
-
-      if (/继续沟通|已投递|已申请/.test(btn)) {
-        applied.add(job.id); log(`${tag} ${C.d('已投过')} ${job.title}`); continue;
-      }
-      if (btn !== '立即申请') { log(`${tag} ${C.d('跳过')} ${job.title} (${btn})`); continue; }
-
-      await cdp.eval(`(()=>{const b=[...document.querySelectorAll('button')]
-        .find(x=>(x.innerText||'').trim()==='立即申请'&&x.offsetParent!==null);
-        if(b){b.scrollIntoView({block:'center'});b.click();}})()`);
-      await sleep(2400);
-
-      // 专场招聘 → 只能走网申
-      const kind = await cdp.eval(`(()=>{
-        const dls=[...document.querySelectorAll('.el-dialog')].filter(d=>d.offsetParent!==null);
-        if(!dls.length)return 'NO_DLG';
-        const txt=(dls[dls.length-1].innerText||'').replace(/\\s+/g,' ');
-        if(/专场招聘|请选择志愿|直达官网/.test(txt))return 'SPECIAL';
-        return 'NORMAL';})()`);
-      if (kind === 'SPECIAL') { log(`${tag} ${C.y('专场')} ${job.title} ${C.d('(需网申，跳过)')}`); continue; }
-
-      // 意向城市必填
-      await cdp.eval(`(()=>{const dls=[...document.querySelectorAll('.el-dialog')].filter(d=>d.offsetParent!==null);
-        if(!dls.length)return;const dl=dls[dls.length-1];
-        const sels=[...dl.querySelectorAll('.el-select')];
-        const empty=sels.find(s=>!((s.querySelector('.el-select__selected-item')||{innerText:''}).innerText||'').trim());
-        if(empty)empty.click();})()`);
-      await sleep(1100);
-      await cdp.eval(`(()=>{const ps=[...document.querySelectorAll('.el-select-dropdown__item')].filter(x=>x.offsetParent!==null);
-        if(!ps.length)return;const txt=x=>(x.innerText||'').trim();
-        for(const c of ['南宁','广州','深圳','上海','北京','杭州']){
-          const hit=ps.find(p=>txt(p).includes(c)); if(hit){hit.click();return;}}
-        ps[0].click();})()`);
-      await sleep(800);
-
-      const NK_SUBMIT_JS = `(()=>{const dls=[...document.querySelectorAll('.el-dialog')].filter(d=>d.offsetParent!==null);
-        const dl=dls[dls.length-1]||document;
-        const b=[...dl.querySelectorAll('button')].filter(x=>(x.innerText||'').trim()==='投递简历'&&x.offsetParent!==null).pop();
-        if(!b)return 'NO_BTN';
-        if(b.disabled||b.classList.contains('is-disabled'))return 'DISABLED';
-        b.click();return 'CLICKED';})()`;
-      const sub = await cdp.eval(NK_SUBMIT_JS);
-      await sleep(2800);
-
-      // 未登录会弹登录框：停下等用户登录，登录完自动重投一次
-      if (await loginPending(cdp) || await captchaPending(cdp)) {
-        if (!(await waitForLogin(cdp, '牛客网'))) return null;
-        blocked = 0;
-        await sleep(1500);
-        await cdp.eval(NK_SUBMIT_JS);
-        await sleep(3000);
-      }
-
-      const after = await cdp.eval(`(()=>{const b=[...document.querySelectorAll('button')]
-        .find(x=>/立即申请|继续沟通|已投递|停止投递/.test(x.innerText||''));
-        return b?b.innerText.trim():'NONE';})()`);
-
-      if (/继续沟通|已投递|已申请/.test(after)) {
+      const r = await nkApplyOne(cdp, job);
+      if (r.abort) return null;
+      if (r.ok) {
         sent.push(job); applied.add(job.id); blocked = 0;
         taskSent(job);
         log(`${tag} ${C.g('✔')} ${job.title} ${C.d('|')} ${job.sal} ${C.d('|')} ${job.city || '—'}`);
+      } else if (r.dup) {
+        applied.add(job.id);
+        log(`${tag} ${C.d('已投过')} ${job.title}`);
+      } else if (r.miss) {
+        log(`${tag} ${C.d('跳过')} ${job.title} ${C.d('(' + (r.why || '') + ')')}`);
       } else {
         blocked++;
-        failed.push({ ...job, reason: `提交=${sub} 结果=${after}` });
-        taskFailed(job, `提交=${sub} 结果=${after}`);
-        log(`${tag} ${C.r('✘')} ${job.title} (${after})`);
+        const why = r.why || '未知';
+        failed.push({ ...job, reason: why });
+        taskFailed(job, why);
+        log(`${tag} ${C.r('✘')} ${job.title} (${why.slice(0, 40)})`);
         if (blocked >= 5) { err('连续 5 个岗位都没能投出去，已停止（多半是登录掉了或触发了平台限制；任务已存档，可在「历史任务」里继续）'); ABORTED = true; break; }
       }
     } catch (e) {
@@ -2225,6 +2390,20 @@ async function runNowcoder(cdp, cfg, cityObj, _retry = 0, seed = null) {
   hist.nowcoder = [...applied];
   saveHist(hist);
   taskSkip(picked.length - todo.length);
+  // 海投模式采到的岗位同样写进岗位池（池子只有一份数据）；投出去的标已投递
+  try {
+    const seaJobs = [...pool.values()];
+    if (seaJobs.length) {
+      Pool.ingestBatch(seaJobs.map(x => nkPoolJob(x, cityName, typeLabel, typeKey)), {
+        city: cityName || '全国',
+        keywords: cfg.nkKeywords || cfg.keywords || [],
+        type: typeKey,
+        label: typeLabel,
+        mode: 'sea',
+        platform: 'nk',
+      }, { appliedIds: applied });
+    }
+  } catch (e) { try { warn('写入岗位池失败：' + e.message.slice(0, 40)); } catch {} }
   return { sent, failed, skipped: picked.length - todo.length, total: picked.length, aborted: ABORTED };
 }
 
@@ -3035,35 +3214,31 @@ function lpSearchUrl(kw, cfg, cityName, page = 0) {
 
 // 抓当前搜索结果页的卡片（不依赖易变的 hash 类名，只认结构 + 语义类）
 const LP_CARDS_JS = `(()=>{
-      const txt=s=>(s||'').replace(/\\s+/g,' ').trim();
-      const cards=[...document.querySelectorAll('.jobCardPcContainer')];
-      const items=cards.map(c=>{
-        const a=c.querySelector('a[href*="/job/"]');
-        const href=a?(a.getAttribute('href')||''):'';
-        const id=(href.match(/\\/job\\/(\\d+)\\.shtml/)||[])[1]||'';
-        const box=c.querySelector('.jobDetailBox')||c;
-        const tb=box.querySelector('.jobTitleBox');
-        const tEl=tb?tb.querySelector('div'):null;
-        const cityEl=tb?tb.querySelector('span.ellipsis-1'):null;
-        const salEl=box.querySelector('.jobTitleBox + span');
-        const spans=[...box.querySelectorAll('span')].map(s=>txt(s.innerText)).filter(Boolean);
-        const edu=spans.find(t=>/^(学历不限|初中及以下|初中|中专\\/中技|中专|高中|大专|本科|硕士|博士)$/.test(t))||'';
-        const exp=spans.find(t=>/经验|应届|在校/.test(t))||'';
-        return {
-          id,
-          title: tEl?txt(tEl.innerText):'',
-          city: cityEl?txt(cityEl.innerText).replace(/[【】]/g,''):'',
-          sal: salEl?txt(salEl.innerText):'',
-          edu, exp,
-          co: (box.querySelector('.companyName')||{innerText:''}).innerText.trim(),
-          rec: (c.querySelector('.recruiterName')||{innerText:''}).innerText.trim(),
-          url: href?href.split('?')[0]:'',
-        };
-      }).filter(x=>x.id && x.title);
-      const next=document.querySelector('.ant-pagination-next');
-      return JSON.stringify({items, more: !!next && !/disabled/.test(next.className)});
-    })()`;
-
+  const txt=s=>(s||'').replace(/\\s+/g,' ').trim();
+  const cards=[...document.querySelectorAll('.job-card-pc-container, .jobCardPcContainer')];
+  const items=cards.map(c=>{
+    // 新版卡片没有 <a>，岗位 id 在 data-tlg-ext（URL 编码的 JSON）里；旧版从 <a href="/job/xxx.shtml"> 取
+    let id='';
+    try { const ext=c.getAttribute('data-tlg-ext'); if(ext){ const j=JSON.parse(decodeURIComponent(ext)); id=String(j.jobId||''); } } catch {}
+    if(!id){ const a=c.querySelector('a[href*="/job/"]'); const h=a?(a.getAttribute('href')||''):''; id=(h.match(/\\/job\\/(\\d+)\\.shtml/)||[])[1]||''; }
+    const titles=[...c.querySelectorAll('span[title]')].map(s=>s.getAttribute('title')||'').filter(Boolean);
+    const spans=[...c.querySelectorAll('span')].map(s=>txt(s.innerText)).filter(Boolean);
+    let title = titles[0] || '';
+    if(!title){ const tb=c.querySelector('.jobTitleBox'); title = tb?txt((tb.querySelector('div')||{}).innerText):''; }
+    let co = titles.length>1 ? titles[titles.length-1] : '';
+    if(!co){ const cn=c.querySelector('.companyName')||c.querySelector('[data-nick="job-detail-company-info"] span[title]'); co = cn?txt(cn.innerText||cn.getAttribute('title')||''):''; }
+    const sal = spans.find(t=>/^(\\d+(\\.\\d+)?[-~]\\d+(\\.\\d+)?\\s*[kK万]|\\d+[-~]\\d+元\\/天|面议|薪资面议|\\d+[-~]\\d+k)/.test(t)) || '';
+    const edu = spans.find(t=>/^(学历不限|初中及以下|初中|中专\\/中技|中专|高中|大专|本科|硕士|博士)$/.test(t)) || '';
+    const exp = spans.find(t=>/^(应届|在校|经验不限|\\d+-\\d+年|\\d+年以上|1年以内)$/.test(t)) || '';
+    let city = spans.find(t=>/^[\\u4e00-\\u9fa5]{2,}([-·][\\u4e00-\\u9fa5]{2,})+$/.test(t) && t!==title && t!==co) || spans.find(t=>/^[\\u4e00-\\u9fa5]{2,}$/.test(t) && t!==title && t!==co && !/本科|大专|硕士|博士|中专|高中|学历|应届|在校|学生|实习|全职|兼职|校招|社招|经验|统招/.test(t)) || '';
+    const cityEl = c.querySelector('span.ellipsis-1');
+    if(cityEl) city = txt(cityEl.innerText).replace(/[【】]/g,'');
+    const recEl = c.querySelector('.recruiterName');
+    return { id, title, city, sal, edu, exp, co, rec: recEl?txt(recEl.innerText):'', url: id?('https://www.liepin.com/job/'+id+'.shtml'):'' };
+  }).filter(x=>x.id && x.title);
+  const next=document.querySelector('.ant-pagination-next');
+  return JSON.stringify({items, more: !!next && !/disabled/.test(next.className)});
+})()`;
 // 详情页状态：可投（申请职位）、已投过、被登录墙挡住、按钮文案
 const LP_APPLY_STATE = `(()=>{
       const clean=s=>(s||'').replace(/\\s+/g,'').trim();
@@ -3215,6 +3390,356 @@ const LP_SEND_RESUME_JS = `(()=>{
       return 'SEND_CLICKED';
     })()`;
 
+// 猎聘详情页 JD：职位介绍在 .paragraph / .job-intro，找不到就按正文「职位介绍/岗位职责」截取
+const LP_JD_JS = `(()=>{
+  const pick=(sels)=>{
+    for(const s of sels){
+      const e=document.querySelector(s);
+      if(!e) continue;
+      const t=String(e.innerText||'').replace(/\\r/g,'').trim();
+      if(t.length>30) return t;
+    }
+    return '';
+  };
+  let jd=pick(['.job-intro','[class*="job-intro"]','.paragraph','[class*="job-detail"]','[class*="job-description"]']);
+  if(!jd){
+    const t=String(document.body.innerText||'');
+    const m=/(职位介绍|岗位职责|职位描述)/.exec(t);
+    if(m){
+      let s=t.slice(m.index);
+      const e=/(公司信息|公司介绍|工商信息|相似职位|推荐职位|猎聘安全提示|举报)/.exec(s.slice(10));
+      if(e && e.index>30) s=s.slice(0,e.index+10);
+      jd=s.trim();
+    }
+  }
+  const title=pick(['.job-title','[class*="job-title"]','h1']);
+  const co=pick(['.company-name','[class*="company-name"]']);
+  const sal=pick(['.job-salary','[class*="salary"]']);
+  const loginWall=/wow\\.liepin\\.com|c\\.liepin\\.com/i.test(location.href);
+  return JSON.stringify({jd:jd.slice(0,3000),title,co,sal,loginWall});
+})()`;
+
+// 猎聘右侧详情面板的 JD：页面用了 hash 类名，按「包含岗位职责的最内层容器」取正文
+const LP_PANE_JD_JS = `(()=>{
+  const p=document.querySelector('.search-job-detail-card');
+  if(!p) return JSON.stringify({none:true});
+  const t=String(p.innerText||'');
+  const all=[...p.querySelectorAll('div,section')].filter(e=>/岗位职责|职位描述|任职要求|工作职责/.test(e.innerText||''));
+  const inner=all.filter(e=>!all.some(o=>o!==e&&e.contains(o)));
+  let jd=inner.length?String(inner[inner.length-1].innerText||'').trim():'';
+  if(!jd){ const m=/(职位描述|岗位职责)[\\s\\S]*/.exec(t); if(m) jd=m[0].trim(); }
+  const titleEl=p.querySelector('h2');
+  const salEl=p.querySelector('[class*="H6uvv"]');
+  return JSON.stringify({jobId:p.getAttribute('data-job-id')||'', status:p.getAttribute('data-status')||'', jd:jd.slice(0,3000), title:titleEl?String(titleEl.innerText||'').trim():'', sal:salEl?String(salEl.innerText||'').trim():''});
+})()`;
+
+/** 在猎聘搜索结果页点开指定岗位卡片（新版卡片没有 <a>，靠 data-tlg-ext 里的 jobId 定位） */
+async function lpClickCard(cdp, jobId, title) {
+  try {
+    const r = await cdp.eval(`(()=>{
+      const id=${JSON.stringify(String(jobId||''))};
+      const want=${JSON.stringify(String(title||''))};
+      const cards=[...document.querySelectorAll('.job-card-pc-container, .jobCardPcContainer')];
+      let card=null;
+      for(const c of cards){
+        const ext=c.getAttribute('data-tlg-ext');
+        if(ext){ try{ const j=JSON.parse(decodeURIComponent(ext)); if(String(j.jobId)===id){ card=c; break; } }catch{} }
+      }
+      if(!card && want) card=cards.find(c=>String(c.innerText||'').includes(want));
+      if(!card) return 'NO_CARD';
+      card.scrollIntoView({block:'center'});
+      const r=card.getBoundingClientRect();
+      const o={bubbles:true,cancelable:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2,view:window};
+      ['mouseenter','mouseover','mousedown','mouseup','click'].forEach(n=>card.dispatchEvent(new MouseEvent(n,o)));
+      card.click();
+      return 'CLICKED';
+    })()`);
+    return r === 'CLICKED';
+  } catch { return false; }
+}
+
+/** 等右侧详情面板加载到指定岗位 */
+async function lpWaitPane(cdp, jobId, ms = 9000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    try {
+      const o = JSON.parse(await cdp.eval(`(()=>{
+        const p=document.querySelector('.search-job-detail-card');
+        if(!p) return JSON.stringify({none:true});
+        const id=${JSON.stringify(String(jobId||''))};
+        const pid=String(p.getAttribute('data-job-id')||'');
+        return JSON.stringify({ready:(!id||pid===id) && p.getAttribute('data-status')==='ready', len:(p.innerText||'').length});
+      })()`) || '{}');
+      if (o.ready && o.len > 40) return true;
+    } catch {}
+    await sleep(450);
+  }
+  return false;
+}
+
+/** 猎聘抓 JD：在搜索结果页逐条点开卡片，从右侧详情面板读正文（新版详情页不能直达） */
+async function captureLpJds(cdp, jobs, cfg, cityName, { limit = JD_CAPTURE_MAX, onProgress = null } = {}) {
+  const todo = (jobs || []).filter(j => j && j.id && !j.jd).slice(0, limit);
+  const skipped = Math.max(0, (jobs || []).length - todo.length);
+  if (!todo.length) return { ok: 0, fail: 0, skipped, why: '' };
+  let okN = 0, failN = 0, why = '';
+  let curKey = '';
+  const kws = (cfg && cfg.lpKeywords) || (cfg && cfg.keywords) || [];
+  for (let i = 0; i < todo.length; i++) {
+    if (STOP_FLAG) { why = '已手动停止'; break; }
+    const j = todo[i];
+    const kw = j.kw || kws[0] || j.title || '';
+    const cname = String(j.city || cityName || '').split(/[-·]/)[0].trim();
+    const key = kw + '|' + cname;
+    try {
+      if (key !== curKey) {
+        await cdp.goto(lpSearchUrl(kw, cfg || {}, cname), 4200);
+        for (let k = 0; k < 12; k++) {
+          const n = (await cdp.eval(`document.querySelectorAll('.job-card-pc-container,.jobCardPcContainer').length`).catch(() => 0)) || 0;
+          if (n > 0) break;
+          await sleep(500);
+        }
+        curKey = key;
+      }
+      let clicked = await lpClickCard(cdp, j.id, j.title);
+      if (!clicked && j.title && j.title !== kw) {
+        // 同关键词检索结果会轮换，换用岗位标题再搜一次
+        await cdp.goto(lpSearchUrl(j.title, cfg || {}, cname), 4200);
+        for (let k = 0; k < 10; k++) {
+          const n = (await cdp.eval(`document.querySelectorAll('.job-card-pc-container,.jobCardPcContainer').length`).catch(() => 0)) || 0;
+          if (n > 0) break;
+          await sleep(500);
+        }
+        curKey = j.title + '|' + cname;
+        clicked = await lpClickCard(cdp, j.id, j.title);
+      }
+      if (!clicked) { failN++; if (onProgress) onProgress(i + 1, todo.length); await sleep(250); continue; }
+      if (!(await lpWaitPane(cdp, j.id))) { failN++; if (onProgress) onProgress(i + 1, todo.length); await sleep(250); continue; }
+      const pane = JSON.parse((await cdp.eval(LP_PANE_JD_JS)) || '{}') || {};
+      if (pane.jd && pane.jd.length >= 60) {
+        j.jd = pane.jd;
+        if (pane.sal && !j.sal) j.sal = pane.sal;
+        if (!j.co && pane.co) j.co = pane.co;
+        okN++;
+      } else failN++;
+    } catch (e) { failN++; }
+    if (onProgress) onProgress(i + 1, todo.length);
+    await sleep(250);
+  }
+  return { ok: okN, fail: failN, skipped, why };
+}
+
+/** 猎聘采集条目 → 岗位池入库格式 */
+function lpPoolJob(x, cityName) {
+  const t = String(x.title || '');
+  const tag = `${x.exp || ''} ${x.edu || ''}`;
+  const city = String(x.city || cityName || '').split(/[-·]/)[0].trim();
+  return {
+    id: x.id, title: t, co: x.co || '', sal: x.sal || '', city,
+    exp: x.exp || '', edu: x.edu || '',
+    isIntern: /实习|在校|应届/.test(t + tag), kw: x.kw || '',
+    href: x.url || `https://www.liepin.com/job/${x.id}.shtml`,
+    platform: 'lp', jd: x.jd || '',
+  };
+}
+
+/** 在猎聘聊天弹窗里输入并发送一条消息；发完校验输入框清空 / 消息出现在已发送气泡 */
+async function sendLpGreeting(cdp, text) {
+  const t = String(text || '').trim();
+  if (!t) return { ok: false, why: '话术为空' };
+  const readState = async () => {
+    try {
+      return JSON.parse(await cdp.eval(`(()=>{
+        const w=[...document.querySelectorAll('.im-ui-basic-chat-wrapper,.ant-im-modal-wrap')].find(e=>e.getBoundingClientRect().height>0);
+        if(!w) return JSON.stringify({none:true});
+        const ta=w.querySelector('textarea.im-ui-textarea')||w.querySelector('textarea');
+        const b=w.querySelector('.im-ui-basic-send-btn');
+        const mine=[...w.querySelectorAll('.im-ui-message-item-send,.im-ui-txt.send')];
+        return JSON.stringify({val:ta?String(ta.value||''):'', dis:b?!!b.disabled:true, n:mine.length, last:mine.length?String(mine[mine.length-1].innerText||'').replace(/\\s+/g,' ').slice(0,160):''});
+      })()`) || '{}') || {};
+    } catch { return {}; }
+  };
+  let before = await readState();
+  if (before.none) {
+    // 弹窗可能还在加载，等一会儿
+    for (let k = 0; k < 8; k++) { await sleep(500); before = await readState(); if (!before.none) break; }
+  }
+  if (before.none) return { ok: false, why: '聊天弹窗没出现' };
+  const filled = await cdp.eval(`(()=>{
+    const w=[...document.querySelectorAll('.im-ui-basic-chat-wrapper,.ant-im-modal-wrap')].find(e=>e.getBoundingClientRect().height>0);
+    if(!w) return 'NO_MODAL';
+    const ta=w.querySelector('textarea.im-ui-textarea')||w.querySelector('textarea');
+    if(!ta) return 'NO_TA';
+    ta.focus();
+    const setter=Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set;
+    setter.call(ta, ${JSON.stringify(t)});
+    ta.dispatchEvent(new Event('input',{bubbles:true}));
+    ta.dispatchEvent(new Event('change',{bubbles:true}));
+    return 'FILLED';
+  })()`).catch(() => 'ERR');
+  if (filled !== 'FILLED') return { ok: false, why: '输入失败' };
+  await sleep(500);
+  const st = await readState();
+  if (st.dis) {
+    await cdp.eval(`(()=>{const w=[...document.querySelectorAll('.im-ui-basic-chat-wrapper,.ant-im-modal-wrap')].find(e=>e.getBoundingClientRect().height>0);
+      if(!w) return; const ta=w.querySelector('textarea.im-ui-textarea')||w.querySelector('textarea');
+      if(!ta) return; ta.focus();
+      ta.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));})()`).catch(() => {});
+    await sleep(800);
+  }
+  const clicked = await cdp.eval(`(()=>{
+    const w=[...document.querySelectorAll('.im-ui-basic-chat-wrapper,.ant-im-modal-wrap')].find(e=>e.getBoundingClientRect().height>0);
+    if(!w) return 'NO_MODAL';
+    const b=w.querySelector('.im-ui-basic-send-btn');
+    if(!b) return 'NO_BTN';
+    if(b.disabled) return 'DISABLED';
+    b.click(); return 'CLICKED';
+  })()`).catch(() => 'ERR');
+  if (clicked === 'NO_BTN') return { ok: false, why: '没有发送按钮' };
+  const frag = t.replace(/\s+/g, ' ').slice(0, 18);
+  for (let k = 0; k < 8; k++) {
+    await sleep(450);
+    const a = await readState();
+    if (!a.none && a.val === '' && (a.n > (before.n || 0) || (a.last && a.last.includes(frag)))) return { ok: true };
+  }
+  return { ok: false, why: clicked === 'DISABLED' ? '发送按钮不可点' : '消息未确认发出' };
+}
+
+/** 猎聘单个岗位投递：搜索页点开岗位 → 右侧面板点「聊一聊/申请职位」→ 聊天窗补发开场白 */
+async function lpApplyOne(cdp, job, cfg, opts = {}) {
+  const wantGreet = String(opts.greeting || '').trim();
+  const cname = String(job.city || '').split(/[-·]/)[0].trim();
+  const kws = (cfg && cfg.lpKeywords) || (cfg && cfg.keywords) || [];
+  const tries = [];
+  if (job.kw || kws[0]) tries.push(job.kw || kws[0]);
+  if (job.title) tries.push(job.title);
+
+  let opened = false;
+  for (const kw of tries) {
+    if (!kw) continue;
+    if (await loginPending(cdp) || await captchaPending(cdp)) {
+      if (!(await waitForLogin(cdp, '猎聘'))) return { abort: true, why: '等待登录超时' };
+    }
+    await cdp.goto(lpSearchUrl(kw, cfg || {}, cname), 4200);
+    let n = 0;
+    for (let k = 0; k < 12; k++) {
+      n = (await cdp.eval(`document.querySelectorAll('.job-card-pc-container,.jobCardPcContainer').length`).catch(() => 0)) || 0;
+      if (n > 0) break;
+      await sleep(450);
+    }
+    if (!n) continue;
+    if (!(await lpClickCard(cdp, job.id, job.title))) continue;
+    if (!(await lpWaitPane(cdp, job.id))) continue;
+    opened = true;
+    break;
+  }
+  if (!opened) return { miss: true, why: '列表里没找到这个岗位（可能已下架）' };
+
+  const paneCheck = JSON.parse((await cdp.eval(`(()=>{
+    const p=document.querySelector('.search-job-detail-card');
+    if(!p) return JSON.stringify({none:true});
+    const txt=String(p.innerText||'');
+    const btns=[...p.querySelectorAll('button,a')].map(b=>String(b.innerText||'').trim()).filter(Boolean);
+    const apply=btns.find(x=>/^(申请职位|立即申请|投递简历|立即投递|申请该职位|投个简历|我要申请|申请)$/.test(x));
+    const chat=btns.find(x=>/^(聊一聊|聊聊|沟通)$/.test(x));
+    const cont=btns.find(x=>/^(继续聊|继续沟通|已沟通)$/.test(x));
+    return JSON.stringify({none:false, applied:/已申请|已投递/.test(txt) || !!cont, apply:apply||'', chat:chat||''});
+  })()`)) || '{}') || {};
+  if (paneCheck.none) return { fail: true, why: '详情面板未出现' };
+  if (paneCheck.applied) return { dup: true };
+  if (!paneCheck.apply && !paneCheck.chat) return { miss: true, why: '面板上没有投递按钮' };
+
+  const clicked = await cdp.eval(`(()=>{
+    const p=document.querySelector('.search-job-detail-card');
+    if(!p) return 'NO_PANE';
+    const vis=x=>{const r=x.getBoundingClientRect();return r.width>2&&r.height>2;};
+    const bs=[...p.querySelectorAll('button,a')].filter(vis);
+    const b=bs.find(x=>/^(聊一聊|聊聊|沟通)$/.test(String(x.innerText||'').trim()))
+      || bs.find(x=>/^(申请职位|立即申请|投递简历|申请)$/.test(String(x.innerText||'').trim()));
+    if(!b) return 'NO_BTN';
+    const r=b.getBoundingClientRect();
+    const o={bubbles:true,cancelable:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2,view:window};
+    ['mouseenter','mousedown','mouseup','click'].forEach(n=>b.dispatchEvent(new MouseEvent(n,o)));
+    b.click();
+    return 'CLICKED:' + String(b.innerText||'').trim();
+  })()`).catch(() => 'ERR');
+  if (clicked === 'NO_BTN' || clicked === 'NO_PANE' || clicked === 'ERR') return { fail: true, why: '没找到投递按钮' };
+  await sleep(2600);
+
+  // 「申请职位」会弹选简历 / 二次确认框；「聊一聊」点完即完成
+  if (!clicked.includes('聊')) {
+    let confirm = 'NONE';
+    try { confirm = await cdp.eval(LP_CONFIRM_JS) || 'NONE'; } catch {}
+    if (confirm !== 'CONFIRMED') {
+      for (let k = 0; k < 4; k++) {
+        await sleep(900);
+        try {
+          const f = await cdp.eval(LP_CLICK_FINAL_JS) || 'NONE';
+          if (f === 'CLICKED_FINAL') { confirm = 'CONFIRMED'; break; }
+          const c2 = await cdp.eval(LP_CONFIRM_JS) || 'NONE';
+          if (c2 === 'CONFIRMED') { confirm = 'CONFIRMED'; break; }
+        } catch {}
+      }
+    }
+    if (confirm === 'NEED_RESUME') return { fail: true, why: '需先完善在线简历' };
+    if (confirm === 'CONFIRMED') await sleep(2200);
+  }
+
+  let applied = false;
+  for (let k = 0; k < 8; k++) {
+    const o = JSON.parse(await cdp.eval(`(()=>{
+      const w=[...document.querySelectorAll('.im-ui-basic-chat-wrapper,.ant-im-modal-wrap')].find(e=>e.getBoundingClientRect().height>0);
+      const p=document.querySelector('.search-job-detail-card');
+      const paneTxt=p?String(p.innerText||''):'';
+      const body=String(document.body.innerText||'');
+      return JSON.stringify({chat:!!w, applied:/已申请|已投递/.test(paneTxt) || /投递成功|已发送简历|简历发送成功|已投递成功/.test(body.slice(0, 4000))});
+    })()`) || '{}') || {};
+    if (o.chat || o.applied) { applied = true; break; }
+    await sleep(600);
+  }
+  if (!applied) return { fail: true, why: '未出现投递成功反馈' };
+
+  if (wantGreet) {
+    if (clicked.includes('聊')) {
+      const gr = await sendLpGreeting(cdp, wantGreet);
+      if (gr.ok) return { ok: true, greetSent: true };
+      return { ok: true, greetSent: false, greetWhy: gr.why || '发送失败' };
+    }
+    return { ok: true, greetSent: false, greetWhy: '这次走的是申请职位，没有打开聊天窗' };
+  }
+  return { ok: true };
+}
+
+/** 精准投递 · 猎聘只采集不入投：按城市顺序采集（列表 + JD）→ 写入岗位池；不选城市 = 全国 */
+export async function collectLiepinCities(cdp, cityNames, cfg, opts = {}) {
+  const list = [];
+  for (const n of (cityNames || [])) {
+    const nm = String(n || '').trim().replace(/[市]$/, '');
+    if (!nm) continue;
+    if (!list.some(x => x.name === nm)) list.push({ name: nm });
+  }
+  if (!list.length) list.push(null);
+  const max = Number(opts.max) || 0;
+  const onCity = typeof opts.onCity === 'function' ? opts.onCity : null;
+  const acc = { mode: 'collect', added: 0, updated: 0, total: 0, cities: list.map(c => c ? c.name : '全国'), batchIds: [], aborted: false };
+  if (list.length > 1) info(`本轮采集 ${list.length} 个城市：${acc.cities.join(' → ')}（只采不投）`);
+  for (let i = 0; i < list.length; i++) {
+    if (STOP_FLAG) { log(C.y('  已手动停止，剩余城市不再跑')); break; }
+    if (onCity) onCity(list[i] || { name: '全国' }, i, list.length);
+    const c2 = { ...cfg, _collectOnly: true, lpMax: max };
+    const r = await runLiepin(cdp, c2, list[i], i === 0 ? 0 : 1, null);
+    if (!r) continue;
+    if (r.mode === 'collect') {
+      acc.added += r.added || 0;
+      acc.updated += r.updated || 0;
+      acc.total = r.total || acc.total;
+      if (r.batchId) acc.batchIds.push(r.batchId);
+    }
+    if (r.aborted) { acc.aborted = true; break; }
+  }
+  return acc;
+}
+
 // 采集：多关键词 × 翻页，全靠解析搜索结果页（猎聘接口有反爬签名，直接调会被 400 拒掉）
 async function lpCollect(cdp, cfg, cityName) {
   const pool = new Map();
@@ -3296,7 +3821,7 @@ async function runLiepin(cdp, cfg, cityObj, _retry = 0, seed = null) {
 
   log('');
   log(C.B(`▶ 猎聘 · ${typeLabel}岗 · ${place}`));
-  info(`关键词 ${(cfg.lpKeywords || []).length} 组，目标投递 ${cfg.lpMax > 0 ? cfg.lpMax + ' 个' : '不限'}`);
+  info(`关键词 ${(cfg.lpKeywords || []).length} 组，${cfg._collectOnly ? '最多采集' : '目标投递'} ${cfg.lpMax > 0 ? cfg.lpMax + ' 个' : '不限'}`);
   info(`筛选：工作性质=${typeLabel}${edu !== '不限' ? ' · 学历≤' + edu : ''}${cityName && dq ? ' · 地区=' + cityName : ' · 全国'}`);
   if (cityName && !dq) warn(`猎聘没有「${cityName}」这个城市编码，本次按全国搜（可在左侧换成列表里的城市）`);
 
@@ -3313,6 +3838,46 @@ async function runLiepin(cdp, cfg, cityObj, _retry = 0, seed = null) {
     if (pageErr) err('采集失败：' + pageErr);
     else err(`没搜到岗位：换个关键词，或换城市（猎聘${place === '全国' ? '搜索结果偏一线城市' : '该城市岗位较少'}）`);
     return null;
+  }
+
+  // 采集完列表，把 JD 一并抓下来（后台标签逐条读详情页）
+  if (cfg.collectJd !== false) {
+    const need = [...pool.values()].filter(j => !j.jd && !applied.has(j.id));
+    if (need.length) {
+      logPart(C.d(`  抓取 ${need.length} 个岗位的 JD ... `));
+      let lastShown = 0;
+      const r = await captureLpJds(cdp, need, cfg, place === '全国' ? '' : place, {
+        onProgress: (i, n) => {
+          if (n > 10 && i - lastShown >= 10) { lastShown = i; logPart(C.d(`${i}/${n} `)); }
+        },
+      });
+      if (r.ok) ok(`已抓 ${r.ok} 条` + (r.fail ? `，${r.fail} 条没抓到` : '') + (r.skipped ? `，超上限 ${r.skipped} 条未抓` : ''));
+      else warn((r.why ? `抓取中断：${r.why}` : '一条都没抓到'));
+      taskPool(pool);
+    }
+  }
+
+  // 采集模式（岗位池 / 精准投递）：只把采到的岗位写进 pool.json，不筛选、不投递
+  if (cfg._collectOnly) {
+    const allJobs = [...pool.values()];
+    let r;
+    try {
+      r = Pool.ingestBatch(allJobs.map(x => lpPoolJob(x, place === '全国' ? '' : place)), {
+        city: place,
+        keywords: cfg.lpKeywords || cfg.keywords || [],
+        type: typeKey,
+        label: typeLabel,
+        mode: 'collect',
+        platform: 'lp',
+      }, { appliedIds: applied });
+    } catch (e) {
+      err('写入岗位池失败：' + e.message);
+      return null;
+    }
+    log('');
+    ok(`已写入岗位池：新增 ${r.added} 条，已在池 ${r.updated} 条（池共 ${r.total} 条，其中已投递 ${r.applied} 条）`);
+    info('去「岗位池」页看 JD、做评估后勾选投递');
+    return { mode: 'collect', added: r.added, updated: r.updated, total: r.total, batchId: r.batchId, aborted: false, sent: [], failed: [], skipped: 0 };
   }
 
   let picked = lpPick(pool, cfg, place === '全国' ? '' : place);
@@ -3348,109 +3913,24 @@ async function runLiepin(cdp, cfg, cityObj, _retry = 0, seed = null) {
     if (STOP_FLAG) { warn('已手动停止，本轮中断'); break; }
     const job = todo[i];
     const tag = `[${i + 1}/${todo.length}]`;
-    const detailUrl = job.url || `https://www.liepin.com/job/${job.id}.shtml`;
     try {
-      await cdp.goto(detailUrl, 3800);
-      let st = {};
-      try { st = JSON.parse(await cdp.eval(LP_APPLY_STATE) || '{}'); } catch {}
-
-      // 未登录访客会被丢到 wow.liepin.com 的登录落地页：停下等登录，登录后重开详情页
-      if (st.loginWall || await loginPending(cdp) || await captchaPending(cdp)) {
-        if (!(await waitForLogin(cdp, '猎聘'))) return null;
-        await sleep(1200);
-        await cdp.goto(detailUrl, 4000);
-        try { st = JSON.parse(await cdp.eval(LP_APPLY_STATE) || '{}'); } catch {}
-      }
-
-      if (st.loginWall) {
-        // 登录了还挡：说明这个号没有查看详情权限，或页面被风控
-        blocked++;
-        failed.push({ ...job, reason: '详情页要求登录' });
-        taskFailed(job, '详情页要求登录');
-        log(`${tag} ${C.r('✘')} ${job.title} (详情页要求登录)`);
-        if (blocked >= 5) { err('连续 5 个岗位都打不开，已停止（多半是登录态失效或被风控；任务已存档，可在「历史任务」里继续）'); ABORTED = true; break; }
-        continue;
-      }
-
-      if (st.applied || /已申请|已投递/.test((st.btns || []).join(''))) {
-        applied.add(job.id);
-        log(`${tag} ${C.d('已投过')} ${job.title}`);
-        continue;
-      }
-      if (!st.apply && !st.chat) {
-        if (job._seed) { log(`${tag} ${C.d('跳过')} ${job.title} ${C.d('(上次任务的岗位已失效)')}`); continue; }
-        // 既没有「申请」也没有「聊一聊」按钮的岗位投不了：记成跳过，并把实际按钮写进日志，方便判断页面改版
-        const others = (st.btns || []).filter(t => /聊|沟通|收藏/.test(t)).join('/') || '无按钮';
-        log(`${tag} ${C.d('跳过')} ${job.title} ${C.d('(仅支持沟通：' + others + ')')}`);
-        continue;
-      }
-
-      // 点「申请职位」（有直接投递按钮）或「聊一聊 → 发简历」（新版流程）
-      let clicked = '';
-      if (st.apply) {
-        clicked = await cdp.eval(`(()=>{
-        const clean=s=>(s||'').replace(/\\s+/g,'').trim();
-        const vis=e=>{ if(!e) return false; const r=e.getBoundingClientRect(); const st=getComputedStyle(e);
-          return r.width>2 && r.height>2 && st.display!=='none' && st.visibility!=='hidden'; };
-        const BTN=/^(申请职位|立即申请|投递简历|立即投递|申请该职位|投个简历|我要申请|申请)$/;
-        const el=[...document.querySelectorAll('.job-apply-container a,.job-apply-container button,.job-apply-operate a,.job-apply-operate button,button,a')]
-          .filter(vis).find(e=>BTN.test(clean(e.innerText)));
-        if(!el) return 'NOBTN';
-        el.scrollIntoView({block:'center'});
-        const r=el.getBoundingClientRect();
-        const o={bubbles:true,cancelable:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2,view:window};
-        ['mouseenter','mousedown','mouseup','click'].forEach(n=>el.dispatchEvent(new MouseEvent(n,o)));
-        el.click();
-        return 'CLICKED';})()`);
-        await sleep(2600);
-      } else {
-        // 新版猎聘：点「聊一聊」即完成投递，无需再点「发简历」
-        clicked = await cdp.eval(LP_CHAT_APPLY_JS) || 'NONE';
-        await sleep(2600);
-      }
-
-      // 确认弹窗（仅「申请职位」流程需要二次确认/选简历；「聊一聊」点完即完成，无需再点）
-      let confirm = 'NONE';
-      if (st.apply) {
-        try { confirm = await cdp.eval(LP_CONFIRM_JS) || 'NONE'; } catch {}
-        // 「申请职位」会弹「选简历 / 二次确认」框，弹窗可能异步出现，多轮兜底点
-        if (confirm !== 'CONFIRMED') {
-          for (let k = 0; k < 4; k++) {
-            await sleep(900);
-            try {
-              const f = await cdp.eval(LP_CLICK_FINAL_JS) || 'NONE';
-              if (f === 'CLICKED_FINAL') { confirm = 'CONFIRMED'; break; }
-              const c2 = await cdp.eval(LP_CONFIRM_JS) || 'NONE';
-              if (c2 === 'CONFIRMED') { confirm = 'CONFIRMED'; break; }
-            } catch {}
-          }
-        }
-        if (confirm === 'CONFIRMED') await sleep(2200);
-      }
-
-      let after = {};
-      try { after = JSON.parse(await cdp.eval(LP_APPLY_STATE) || '{}'); } catch {}
-      const sig = [...(after.msgs || []), after.apply || '', after.chat || '', ...(after.btns || [])].join(' | ');
-      const sentSig = /已申请|已投递|投递成功|申请成功|简历已发送|已发送简历|简历发送成功|已发简历/.test(sig);
-      // 新版猎聘：点「聊一聊」即完成投递，无需再点「发简历」
-      const chatDone = clicked === 'CHAT_CLICKED';
-
-      if (after.applied || sentSig || chatDone) {
+      const r = await lpApplyOne(cdp, job, cfg);
+      if (r.abort) return null;
+      if (r.ok) {
         sent.push(job); applied.add(job.id); blocked = 0;
         taskSent(job);
         log(`${tag} ${C.g('✔')} ${job.title} ${C.d('|')} ${job.sal} ${C.d('|')} ${job.city || '—'}`);
-      } else if (/完善简历|创建简历|填写简历|请先.*简历/.test(sig) || confirm === 'NEED_RESUME') {
-        failed.push({ ...job, reason: '需先完善在线简历' });
-        taskFailed(job, '需先完善在线简历');
-        log(`${tag} ${C.y('需简历')} ${job.title} ${C.d('(请先在猎聘完善在线简历)')}`);
-      } else if (/已结束|已下线|停止招聘|不能投递|不可投递|职位已关闭/.test(sig)) {
-        log(`${tag} ${C.d('跳过')} ${job.title} ${C.d('(岗位已关闭)')}`);
+      } else if (r.dup) {
+        applied.add(job.id);
+        log(`${tag} ${C.d('已投过')} ${job.title}`);
+      } else if (r.miss) {
+        log(`${tag} ${C.d('跳过')} ${job.title} ${C.d('(' + (r.why || '') + ')')}`);
       } else {
         blocked++;
-        const why = `点击=${clicked} 确认=${confirm} 结果=${(sig || '无反馈').slice(0, 60)}`;
+        const why = r.why || '未知';
         failed.push({ ...job, reason: why });
         taskFailed(job, why);
-        log(`${tag} ${C.r('✘')} ${job.title} (${(sig || '无反馈').slice(0, 40)})`);
+        log(`${tag} ${C.r('✘')} ${job.title} (${why.slice(0, 40)})`);
         if (blocked >= 5) { err('连续 5 个岗位都没能投出去，已停止（多半是页面改版或登录掉了；任务已存档，可在「历史任务」里继续）'); ABORTED = true; break; }
       }
     } catch (e) {
@@ -3467,6 +3947,20 @@ async function runLiepin(cdp, cfg, cityObj, _retry = 0, seed = null) {
   hist.liepin = [...applied];
   saveHist(hist);
   taskSkip(picked.length - todo.length);
+  // 海投模式采到的岗位同样写进岗位池（池子只有一份数据）；投出去的标已投递
+  try {
+    const seaJobs = [...pool.values()];
+    if (seaJobs.length) {
+      Pool.ingestBatch(seaJobs.map(x => lpPoolJob(x, place === '全国' ? '' : place)), {
+        city: place,
+        keywords: cfg.lpKeywords || cfg.keywords || [],
+        type: typeKey,
+        label: typeLabel,
+        mode: 'sea',
+        platform: 'lp',
+      }, { appliedIds: applied });
+    }
+  } catch (e) { try { warn('写入岗位池失败：' + e.message.slice(0, 40)); } catch {} }
   return { sent, failed, skipped: picked.length - todo.length, total: picked.length, aborted: ABORTED };
 }
 
@@ -3535,6 +4029,8 @@ async function main() {
     log('   简递.exe --boss --city=南宁,广州 --max=10  连续投多个城市（BOSS 仍一次只搜一个城市）');
     log('   简递.exe --boss --collect --city=广州 只采集写入岗位池，不投递（精准投递）');
     log('   简递.exe --zhilian --collect --city=广州 智联只采集写入岗位池（含 JD）');
+    log('   简递.exe --nowcoder --collect --city=广州 牛客只采集写入岗位池（不选城市=全国）');
+    log('   简递.exe --liepin --collect --city=广州   猎聘只采集写入岗位池（不选城市=全国）');
     log('   简递.exe --nowcoder --max=30 --yes');
     log('   简递.exe --liepin --max=20 --yes   投递猎聘（默认全国）');
     log('   简递.exe --liepin --city=南宁 --max=10');
@@ -3604,21 +4100,37 @@ async function main() {
       }
     } else if (flag('liepin')) {
       const cityName = opt('city', null);
-      const city = cityName ? { name: cityName } : null;
-      const r = await runLiepin(cdp, cfg, city);
-      if (r) {
+      if (flag('collect')) {
+        const r = await collectLiepinCities(cdp, cityName ? [cityName] : [], cfg, { max: cfg.lpMax > 0 ? cfg.lpMax : 0 });
         log('');
-        ok(`成功 ${r.sent.length} · 失败 ${r.failed.length} · 跳过 ${r.skipped}`);
-        ok('报告：' + writeReport('猎聘', cityName || null, r.sent, r.skipped, r.failed, r.total));
+        ok(`采集完成：新增 ${r.added} 条，已在池 ${r.updated} 条（池共 ${r.total} 条）`);
+        ok('岗位池：' + path.join(DATA_DIR, 'pool.json'));
+      } else {
+        const city = cityName ? { name: cityName } : null;
+        const r = await runLiepin(cdp, cfg, city);
+        if (r) {
+          log('');
+          ok(`成功 ${r.sent.length} · 失败 ${r.failed.length} · 跳过 ${r.skipped}`);
+          ok('报告：' + writeReport('猎聘', cityName || null, r.sent, r.skipped, r.failed, r.total));
+        }
       }
     } else {
-      const cityName = opt('city', '南宁');
-      const city = findCity(cityName) || findCity('南宁');
-      const r = await runNowcoder(cdp, cfg, city);
-      if (r) {
+      const raw = opt('city', '') || '';
+      const names = raw ? String(raw).split(/[,，\s]+/).map(x => x.trim()).filter(Boolean) : [];
+      if (flag('collect')) {
+        const r = await collectNowcoderCities(cdp, names, cfg, { max: cfg.nkMax > 0 ? cfg.nkMax : 0 });
         log('');
-        ok(`成功 ${r.sent.length} · 失败 ${r.failed.length} · 跳过 ${r.skipped}`);
-        ok('报告：' + writeReport('牛客', city ? city.name : null, r.sent, r.skipped, r.failed, r.total));
+        ok(`采集完成：新增 ${r.added} 条，已在池 ${r.updated} 条（池共 ${r.total} 条）`);
+        ok('岗位池：' + path.join(DATA_DIR, 'pool.json'));
+      } else {
+        const cityName = names[0] || '南宁';
+        const city = findCity(cityName) || findCity('南宁');
+        const r = await runNowcoder(cdp, cfg, city);
+        if (r) {
+          log('');
+          ok(`成功 ${r.sent.length} · 失败 ${r.failed.length} · 跳过 ${r.skipped}`);
+          ok('报告：' + writeReport('牛客', city ? city.name : null, r.sent, r.skipped, r.failed, r.total));
+        }
       }
     }
     if (RL) RL.close();
@@ -3915,6 +4427,8 @@ export async function applyPoolJobs(cdp, jobs, cfg) {
   const hist = loadHist();
   const applied = new Set(hist.boss || []);
   const appliedZh = new Set(hist.zhilian || []);
+  const appliedNk = new Set(hist.nowcoder || []);
+  const appliedLp = new Set(hist.liepin || []);
   let greetAi = false;
   try { greetAi = Agt.agentState().greetAi === true; } catch { greetAi = false; }
   const sent = [], failed = [];
@@ -3926,8 +4440,93 @@ export async function applyPoolJobs(cdp, jobs, cfg) {
     if (STOP_FLAG) { warn('已手动停止，本轮中断'); break; }
     const job = jobs[i];
     const tag = `[${i + 1}/${total}]`;
+    // 已投历史里有的直接跳过（跨平台通用）：池里可能是新采到的，但账号早就投过了
+    const seenSet = job.platform === 'zh' ? appliedZh : job.platform === 'nk' ? appliedNk : job.platform === 'lp' ? appliedLp : applied;
+    if (seenSet.has(job.id)) {
+      Pool.setStatus(job.id, 'applied', { reason: '' });
+      skipped++; taskSkip(skipped);
+      log(`${tag} ${C.d('跳过')} ${job.title}（已投递）`);
+      continue;
+    }
     try {
-      // 岗位池可能同时有 BOSS 和智联的岗位：按岗位所属平台分流，各自用对应的页面与投递流程
+      // 岗位池可能同时有多个平台的岗位：按岗位所属平台分流，各自用对应的页面与投递流程
+      if (job.platform === 'nk') {
+        if (curPlat !== 'nk') { await cdp.attachPage('nowcoder.com'); curPlat = 'nk'; }
+        const r = await nkApplyOne(cdp, job);
+        if (r.abort) { ABORTED = true; break; }
+        if (r.ok) {
+          appliedNk.add(job.id); blocked = 0;
+          Pool.setStatus(job.id, 'applied', { reason: '' });
+          taskSent(job); sent.push(job);
+          log(`${tag} ${C.g('✔')} ${job.title} ${C.d('|')} ${job.sal || ''} ${C.d('|')} ${job.co || '—'}`);
+          if (job.greeting && job.greeting.text) log(`     ${C.y('牛客暂未接入自动发送自定义开场白，本次用平台默认招呼')}`);
+        } else if (r.dup) {
+          appliedNk.add(job.id);
+          Pool.setStatus(job.id, 'applied', { reason: '' });
+          skipped++; taskSkip(skipped);
+          log(`${tag} ${C.d('跳过')} ${job.title}（已投递）`);
+        } else if (r.miss) {
+          Pool.setStatus(job.id, 'expired', { reason: r.why || '' });
+          skipped++; taskSkip(skipped);
+          log(`${tag} ${C.d('跳过')} ${job.title}（${r.why || '无法投递'}）`);
+        } else {
+          blocked++;
+          const why = r.why || '未知';
+          failed.push({ ...job, reason: why });
+          Pool.setStatus(job.id, 'failed', { reason: why });
+          taskFailed(job, why);
+          log(`${tag} ${C.r('✘')} ${job.title} (${why.slice(0, 40)})`);
+          if (blocked >= 3) { err('连续 3 次投递失败，可能触发风控，已停止'); ABORTED = true; break; }
+        }
+        if (cfg.delayMs) await sleep(cfg.delayMs);
+        continue;
+      }
+      if (job.platform === 'lp') {
+        if (curPlat !== 'lp') { await cdp.attachPage('liepin.com'); curPlat = 'lp'; }
+        let lText = String((job.greeting && job.greeting.text) || '').trim();
+        let lSrc = '编辑版';
+        if (!lText && greetAi) {
+          try {
+            const g = await Agt.greetForJob(job);
+            if (g && g.ok && g.text) { lText = g.text; lSrc = '现场生成'; }
+          } catch (e) { warn('     开场白生成出错，沿用平台默认招呼：' + e.message.slice(0, 60)); }
+        }
+        const r = await lpApplyOne(cdp, job, cfg, { greeting: lText });
+        if (r.abort) { ABORTED = true; break; }
+        if (r.ok) {
+          appliedLp.add(job.id); blocked = 0;
+          Pool.setStatus(job.id, 'applied', { reason: '' });
+          taskSent(job); sent.push(job);
+          log(`${tag} ${C.g('✔')} ${job.title} ${C.d('|')} ${job.sal || ''} ${C.d('|')} ${job.co || '—'}`);
+          if (lText) {
+            if (r.greetSent) {
+              try { Pool.saveGreeting(job.id, lText, !!(job.greeting && job.greeting.edited)); } catch {}
+              log(`     ${C.g('✉')} 已发开场白（${lSrc}）：${lText.slice(0, 40)}${lText.length > 40 ? '…' : ''}`);
+            } else {
+              warn(`     开场白没发出（${r.greetWhy || '未知'}），沿用平台默认招呼`);
+            }
+          }
+        } else if (r.dup) {
+          appliedLp.add(job.id);
+          Pool.setStatus(job.id, 'applied', { reason: '' });
+          skipped++; taskSkip(skipped);
+          log(`${tag} ${C.d('跳过')} ${job.title}（已投递）`);
+        } else if (r.miss) {
+          Pool.setStatus(job.id, 'expired', { reason: r.why || '' });
+          skipped++; taskSkip(skipped);
+          log(`${tag} ${C.d('跳过')} ${job.title}（${r.why || '无法投递'}）`);
+        } else {
+          blocked++;
+          const why = r.why || '未知';
+          failed.push({ ...job, reason: why });
+          Pool.setStatus(job.id, 'failed', { reason: why });
+          taskFailed(job, why);
+          log(`${tag} ${C.r('✘')} ${job.title} (${why.slice(0, 40)})`);
+          if (blocked >= 3) { err('连续 3 次投递失败，可能触发风控，已停止'); ABORTED = true; break; }
+        }
+        if (cfg.delayMs) await sleep(cfg.delayMs);
+        continue;
+      }
       if (job.platform === 'zh') {
         if (curPlat !== 'zh') { await cdp.attachPage('zhaopin.com'); curPlat = 'zh'; }
         // 开场白：有编辑保存版一定用；没有则 AI 开关开着才现场生成
@@ -4131,6 +4730,8 @@ export async function applyPoolJobs(cdp, jobs, cfg) {
 
   hist.boss = [...applied];
   hist.zhilian = [...appliedZh];
+  hist.nowcoder = [...appliedNk];
+  hist.liepin = [...appliedLp];
   saveHist(hist);
   taskSkip(skipped);
   return { sent, failed, skipped, total, aborted: ABORTED };
@@ -4143,11 +4744,23 @@ export async function fillPoolInfo(cdp, jobs, opts = {}) {
   const list = (jobs || []).filter(j => j && j.id && (!j.co || !j.jd)).slice(0, limit);
   if (!list.length) return { ok: 0, fail: 0, total: 0, fixed: 0, empty: true };
   const zhList = list.filter(j => j.platform === 'zh' && (j.url || j.href));
-  const bossList = list.filter(j => j.platform !== 'zh');
+  const nkList = list.filter(j => j.platform === 'nk');
+  const lpList = list.filter(j => j.platform === 'lp');
+  const bossList = list.filter(j => j.platform !== 'zh' && j.platform !== 'nk' && j.platform !== 'lp');
   let okN = 0, failN = 0, why = '';
   if (zhList.length) {
     for (const j of zhList) if (!j.url && j.href) j.url = j.href;
     const r = await captureZhJds(cdp, zhList, { limit, onProgress: opts.onProgress });
+    okN += r.ok; failN += r.fail; why = why || r.why || '';
+  }
+  if (nkList.length) {
+    for (const j of nkList) if (!j.url && j.href) j.url = j.href;
+    const r = await captureNkJds(cdp, nkList, { limit, onProgress: opts.onProgress });
+    okN += r.ok; failN += r.fail; why = why || r.why || '';
+  }
+  if (lpList.length) {
+    for (const j of lpList) if (!j.url && j.href) j.url = j.href;
+    const r = await captureLpJds(cdp, lpList, null, '', { limit, onProgress: opts.onProgress });
     okN += r.ok; failN += r.fail; why = why || r.why || '';
   }
   if (bossList.length) {

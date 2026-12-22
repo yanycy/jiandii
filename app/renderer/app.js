@@ -2335,7 +2335,7 @@ function renderPool() {
     else if (status === 'expired') stTag = '<span class="pstat expired">失效</span>';
     else if (status === 'failed') stTag = '<span class="pstat failed">失败</span>';
     const sub = [j.co || '公司未显示', j.sal, j.city, j.kw ? `来自「${j.kw}」` : ''].filter(Boolean).join(' · ');
-    const plat = j.platform === 'zh' ? '智联' : 'BOSS';
+    const plat = PLAT_SHORT[j.platform] || 'BOSS';
     const checked = P.sel.has(j.id);
     const cb = `<label class="prow-cbwrap"><input type="checkbox" class="prow-cb" data-id="${escHtml(j.id)}"${checked ? ' checked' : ''}${status === 'applied' ? ' disabled' : ''}></label>`;
     return `<div class="prow${status === 'applied' ? ' applied' : ''}${P.curId === j.id ? ' on' : ''}" data-id="${escHtml(j.id)}">
@@ -2356,7 +2356,7 @@ function openPoolJob(id) {
   P.curId = id;
   $('poolDetail').classList.remove('hide');
   $('pdTitle').textContent = j.title || '（无标题）';
-  $('pdMeta').textContent = [j.platform === 'zh' ? '智联' : 'BOSS', j.co || '公司未显示', j.sal, j.city, j.isIntern ? '实习' : '', j.exp, j.edu].filter(Boolean).join(' · ');
+  $('pdMeta').textContent = [PLAT_SHORT[j.platform] || 'BOSS', j.co || '公司未显示', j.sal, j.city, j.isIntern ? '实习' : '', j.exp, j.edu].filter(Boolean).join(' · ');
   const jd = String(j.jd || '').trim();
   $('pdJdLen').textContent = jd ? `${jd.length} 字` : '';
   $('pdJd').textContent = jd || '（这个岗位没抓到 JD —— 采集时可能被登录墙/验证码拦了，或岗位页没有正文）';
@@ -2417,32 +2417,78 @@ async function runRep(ids) {
   finally { P.busy = false; syncSelUI(); }
 }
 
-function poolApplyPrompt(jobs, single) {
+const PLAT_SHORT = { boss: 'BOSS', zh: '智联', nk: '牛客', lp: '猎聘' };
+
+/** 应用内确认弹窗（替代系统 window.confirm）：返回 Promise<boolean> */
+function uiConfirm(opts) {
+  opts = opts || {};
+  return new Promise(resolve => {
+    const m = $('confirmModal');
+    $('cmTitle').textContent = opts.title || '确认操作';
+    $('cmBody').innerHTML = opts.html || '';
+    const ok = $('cmOk'), cancel = $('cmCancel'), x = $('cmX');
+    ok.textContent = opts.okText || '确定';
+    ok.classList.toggle('danger', !!opts.danger);
+    cancel.textContent = opts.cancelText || '取消';
+    const done = v => {
+      m.classList.add('hide');
+      ok.onclick = null; cancel.onclick = null; x.onclick = null; m.onclick = null;
+      document.removeEventListener('keydown', onKey);
+      resolve(v);
+    };
+    const onKey = e => {
+      if (m.classList.contains('hide')) return;
+      if (e.key === 'Escape') { e.preventDefault(); done(false); }
+      else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); done(true); }
+    };
+    ok.onclick = () => done(true);
+    cancel.onclick = () => done(false);
+    x.onclick = () => done(false);
+    m.onclick = e => { if (e.target === m) done(false); };
+    document.addEventListener('keydown', onKey);
+    m.classList.remove('hide');
+  });
+}
+
+function applyConfirmHtml(jobs, single) {
+  const counts = {};
+  for (const j of jobs) { const p = PLAT_SHORT[j.platform] || 'BOSS'; counts[p] = (counts[p] || 0) + 1; }
+  const platChips = Object.entries(counts).map(([k, v]) => `<span class="ac-chip"><b>${k}</b> ${v}</span>`).join('');
   const withGreet = jobs.filter(j => j.greeting && j.greeting.text).length;
-  const greetTip = withGreet
-    ? `其中 ${withGreet} 个会用已保存/编辑的开场白，其余按「AI 开场白」开关处理`
-    : '将按「AI 开场白」开关处理（开=现场生成，关=平台默认招呼）';
-  const platTip = jobs.some(j => j.platform === 'zh')
-    ? '\n智联投递后会进入会话补发开场白（已保存的开场白优先）。'
-    : '';
-  if (single) {
-    const j = jobs[0];
-    const meta = [j.sal, j.city].filter(Boolean).join(' · ');
-    return `确认投递这个岗位？\n\n${j.title || '（无标题）'}${j.co ? ' · ' + j.co : ''}${meta ? '\n' + meta : ''}\n\n${greetTip}${platTip}\n约 4-6 秒，会消耗 1 次沟通额度；已失效会自动跳过。`;
-  }
-  const sample = jobs.slice(0, 6).map(j => `· ${j.title}（${j.co || '公司未显示'}）`).join('\n') + (jobs.length > 6 ? `\n… 等共 ${jobs.length} 个` : '');
-  return `确认投递勾选的 ${jobs.length} 个岗位？\n\n${sample}\n\n${greetTip}${platTip}\n每个约 4-6 秒，会消耗沟通额度；已失效的会自动跳过。`;
+  const greetChip = withGreet ? `<span class="ac-chip">已存开场白 <b>${withGreet}</b></span>` : '';
+  const sec = Math.max(8, jobs.length * 5);
+  const rows = jobs.slice(0, 8).map(j => {
+    const p = PLAT_SHORT[j.platform] || 'BOSS';
+    const meta = [j.co || '公司未显示', j.city, j.exp].filter(Boolean).join(' · ');
+    return `<div class="ac-row"><span class="ptag plat">${p}</span><div class="ac-t"><b>${escHtml(j.title || '（无标题）')}</b><span>${escHtml(meta)}</span></div>${j.sal ? `<span class="ac-sal">${escHtml(j.sal)}</span>` : ''}</div>`;
+  }).join('');
+  const more = jobs.length > 8 ? `<div class="ac-more">还有 ${jobs.length - 8} 个岗位未列出</div>` : '';
+  const notes = [];
+  notes.push(withGreet
+    ? `<b>${withGreet}</b> 个岗位会用已保存 / 编辑过的开场白；其余按「AI 开场白」开关处理（开＝按 JD 现场生成，关＝平台默认招呼）。`
+    : '开场白按「AI 开场白」开关处理（开＝按 JD 现场生成，关＝平台默认招呼）。');
+  if (jobs.some(j => j.platform === 'zh')) notes.push('智联：投递后会进入会话补发开场白（已保存的优先）。');
+  if (jobs.some(j => j.platform === 'lp')) notes.push('猎聘：点「聊一聊」后会在聊天窗补发开场白（已保存的优先）。');
+  if (jobs.some(j => j.platform === 'nk')) notes.push('<span class="warn">牛客：暂按平台默认招呼投递，不支持自动补发自定义开场白。</span>');
+  notes.push(`每个约 4–6 秒，预计 <b>${sec}–${sec + 10} 秒</b>；会消耗投递 / 沟通额度，已失效的会自动跳过。`);
+  const html = `<div class="ac-chips"><span class="ac-chip">共 <b>${jobs.length}</b> 个</span>${platChips}${greetChip}</div>`
+    + `<div class="ac-list">${rows}${more}</div>`
+    + `<div class="ac-note">${notes.join('<br>')}</div>`;
+  return { title: single ? '确认投递这个岗位' : `确认投递 ${jobs.length} 个岗位`, html, okText: '确认投递' };
 }
 
 // 投递入口：工具栏「投递选中」与详情「直接投递」共用这一段
-function startPoolApply(ids, opts) {
+async function startPoolApply(ids, opts) {
   opts = opts || {};
   if (S.running) { toast('有任务正在运行，先等它结束或点停止'); return false; }
   const list = (ids || []).map(String).filter(Boolean);
   if (!list.length) { toast(opts.single ? '没有可投递的岗位' : '先勾选要投递的岗位'); return false; }
   const jobs = list.map(id => P.jobs.find(j => j.id === id)).filter(Boolean);
   if (!jobs.length) { toast('岗位不在当前列表里，刷新后再试'); return false; }
-  if (!window.confirm(poolApplyPrompt(jobs, !!opts.single))) return false;
+  const info = applyConfirmHtml(jobs, !!opts.single);
+  const okGo = await uiConfirm(info);
+  if (!okGo) return false;
+  if (S.running) { toast('有任务正在运行，先等它结束或点停止'); return false; }
   logExpand();
   S.sent = S.fail = S.skip = S.seen = 0; S.prog = 0; S.lastLine = null;
   box.innerHTML = ''; paint(); autoScroll = true;
@@ -2454,9 +2500,9 @@ function startPoolApply(ids, opts) {
   return true;
 }
 
-function runPoolApply() {
+async function runPoolApply() {
   if (!P.sel.size) { toast('先勾选要投递的岗位'); return; }
-  startPoolApply([...P.sel]);
+  await startPoolApply([...P.sel]);
 }
 
 // 详情里「直接投递」：只投当前打开的这个岗位
@@ -2473,7 +2519,12 @@ async function applyCurrentJob() {
   const typed = $('pdGreetText').value.trim();
   const saved = (j.greeting && j.greeting.text) || '';
   if (typed && typed !== saved) {
-    const wantSave = window.confirm('开场白有改动还没保存。\n\n投递时发的是「保存」过的那一版（没保存就按「AI 开场白」开关现生成）。\n要先保存现在这一版吗？');
+    const wantSave = await uiConfirm({
+      title: '开场白还没保存',
+      html: '<div class="ac-text">开场白有改动还没保存。投递时发的是<b>「保存」过的那一版</b>（没保存就按「AI 开场白」开关现生成）。</div>',
+      okText: '保存并投递',
+      cancelText: '不保存直接投',
+    });
     if (wantSave) {
       const r = await bridge.poolGreetSave(j.id, typed);
       if (!r || !r.ok) { toast((r && r.msg) || '开场白保存失败'); return; }
@@ -2482,7 +2533,7 @@ async function applyCurrentJob() {
       if (fresh && fresh.greeting) j.greeting = fresh.greeting;
     }
   }
-  startPoolApply([j.id], { single: true });
+  await startPoolApply([j.id], { single: true });
 }
 
 function renderPdEval(j) {
@@ -2722,11 +2773,24 @@ async function runRemove(ids, opts) {
   if (!list.length) { toast('先勾选要删除的岗位'); return false; }
   if (S.running) { toast('有任务正在运行，等它结束再删'); return false; }
   let title = '';
+  const delTip = '只删池里的记录：平台上的投递状态、已投历史、历史任务都不动。';
   if (opts.single) {
     const j = P.jobs.find(x => x.id === list[0]) || {};
     title = j.title || '这个岗位';
-    if (!window.confirm(`确认从岗位池删除「${title}」？\n\n只删池里的记录：BOSS 上的投递状态、已投历史、历史任务都不动。`)) return false;
-  } else if (!window.confirm(`确认从岗位池删除选中的 ${list.length} 个岗位？\n\n只删池里的记录：BOSS 上的投递状态、已投历史、历史任务都不动。`)) return false;
+    const okDel = await uiConfirm({
+      title: '从岗位池删除',
+      html: `<div class="ac-text">确认删除「<b>${escHtml(title)}</b>」？</div><div class="ac-del">${delTip}</div>`,
+      okText: '删除', cancelText: '取消', danger: true,
+    });
+    if (!okDel) return false;
+  } else {
+    const okDel = await uiConfirm({
+      title: '从岗位池批量删除',
+      html: `<div class="ac-text">确认删除选中的 <b>${list.length}</b> 个岗位？</div><div class="ac-del">${delTip}</div>`,
+      okText: '删除', cancelText: '取消', danger: true,
+    });
+    if (!okDel) return false;
+  }
   try {
     const r = await bridge.poolRemove(list);
     if (!r || !r.ok) { toast((r && r.msg) || '删除失败'); return false; }
@@ -2768,8 +2832,13 @@ function initSideCollapse() {
 }
 
 function collectFormCheck() {
-  if (S.platform !== 'boss' && S.platform !== 'zh') { toast('岗位池目前支持 BOSS 直聘和智联招聘，先切到这两个平台再采集'); return null; }
-  if (!S.city) { setNote('cityNote', S.platform === 'zh' ? '智联要先选城市，否则会搜北京' : '请先选择城市', true); $('cityInput').focus(); return null; }
+  const plat = S.platform;
+  if (!['boss', 'zh', 'nk', 'lp'].includes(plat)) { toast('先选择一个平台再采集'); return null; }
+  if ((plat === 'boss' || plat === 'zh') && !S.city) {
+    setNote('cityNote', plat === 'zh' ? '智联要先选城市，否则会搜北京' : '请先选择城市', true);
+    $('cityInput').focus();
+    return null;
+  }
   const raw = $('maxInput').value.trim();
   const n = Number(raw);
   const max = (raw === '' || !Number.isFinite(n) || n <= 0) ? 0 : Math.min(999, Math.floor(n));
@@ -2781,7 +2850,8 @@ function collectFormCheck() {
     toast('请先填写检索关键词');
     return null;
   }
-  return { max, keywords, cities: (S.cityQueue || []).slice() };
+  const cities = plat === 'lp' ? (S.lpCity ? [S.lpCity] : []) : (S.cityQueue || []).slice();
+  return { max, keywords, cities, city: plat === 'lp' ? (S.lpCity || '') : (S.city || '') };
 }
 
 function startCollect() {
@@ -2789,17 +2859,26 @@ function startCollect() {
   if (U.forced && !$('upMask').classList.contains('hide')) { toast('请先完成更新再开始'); return; }
   const f = collectFormCheck();
   if (!f) return;
-  const plat = S.platform === 'zh' ? 'zh' : 'boss';
+  const plat = ['boss', 'zh', 'nk', 'lp'].includes(S.platform) ? S.platform : 'boss';
+  const cities = f.cities || [];
+  const city = f.city || '';
   if (S.cfg) {
-    S.cfg.keywords = f.keywords; S.cfg.bossKeywords = f.keywords.slice();
+    S.cfg.keywords = f.keywords;
+    S.cfg.bossKeywords = f.keywords.slice();
+    S.cfg.nkKeywords = f.keywords.slice();
     S.cfg.zhKeywords = f.keywords.slice();
+    S.cfg.lpKeywords = f.keywords.slice();
     if (plat === 'zh') {
       S.cfg.zhMax = f.max; S.cfg.zhType = S.zhType; S.cfg.zhEdu = S.zhEdu;
+    } else if (plat === 'nk') {
+      S.cfg.nkMax = f.max; S.cfg.nkRecruitType = S.nkType; S.cfg.nkEdu = S.nkEdu;
+    } else if (plat === 'lp') {
+      S.cfg.lpMax = f.max; S.cfg.lpType = S.lpType; S.cfg.lpEdu = S.lpEdu;
+      if (S.lpCity) S.cfg.lpCity = S.lpCity;
     } else {
       S.cfg.bossMax = f.max; S.cfg.bossType = S.bossType;
     }
-    S.cfg.city = S.city;
-    S.cfg.cities = f.cities.slice(0, MAX_CITIES);
+    if (plat !== 'lp') { S.cfg.city = S.city; S.cfg.cities = cities.slice(0, MAX_CITIES); }
     bridge.saveCfg(S.cfg);
   }
   S.sent = S.fail = S.skip = S.seen = 0; S.prog = 0; S.lastLine = null;
@@ -2807,23 +2886,29 @@ function startCollect() {
   logExpand();
   badge('run', '采集中');
   setRunning(true, 'collect');
-  $('footMsg').textContent = `正在采集（只采不投）· ${plat === 'zh' ? '智联 ' : ''}${cityLabel()}`;
+  const placeTxt = plat === 'lp' ? (S.lpCity || '全国') : (plat === 'nk' && !S.city ? '全国' : cityLabel());
+  $('footMsg').textContent = `正在采集（只采不投）· ${plat === 'boss' ? '' : (PLAT_SHORT[plat] || '') + ' '}${placeTxt}`;
   bridge.poolCollect({
-    platform: plat, city: S.city, cities: f.cities, max: f.max,
-    keywords: f.keywords, bossType: S.bossType, zhType: S.zhType, zhEdu: S.zhEdu,
+    platform: plat, city, cities, max: f.max, keywords: f.keywords,
+    bossType: S.bossType, zhType: S.zhType, zhEdu: S.zhEdu,
+    nkType: S.nkType, nkEdu: S.nkEdu, lpType: S.lpType, lpEdu: S.lpEdu,
   });
 }
 
-function startSea() {
+async function startSea() {
   if (S.running) return;
   if (U.forced && !$('upMask').classList.contains('hide')) { toast('请先完成更新再开始'); return; }
   const f = collectFormCheck();
   if (!f) return;
-  const okGo = window.confirm(
-    '海投模式：跳过挑选，按关键词直接采集并投递。\n\n'
-    + `关键词 ${f.keywords.length} 个 · 城市 ${f.cities.join('、') || '未选'}\n`
-    + '确认后会直接消耗沟通额度，确定开始吗？'
-  );
+  const plat = PLAT_SHORT[S.platform] || 'BOSS';
+  const okGo = await uiConfirm({
+    title: '海投模式',
+    html: `<div class="ac-text">跳过挑选，按关键词<b>直接采集并投递</b>。</div>`
+      + `<div class="ac-chips" style="margin-top:12px"><span class="ac-chip">平台 <b>${plat}</b></span><span class="ac-chip">关键词 <b>${f.keywords.length}</b> 个</span><span class="ac-chip">城市 <b>${escHtml(f.cities.join('、') || '未选')}</b></span></div>`
+      + '<div class="ac-note">确认后会直接消耗沟通 / 投递额度；已投过的会自动跳过。</div>',
+    okText: '开始海投',
+    cancelText: '取消',
+  });
   if (!okGo) return;
   start();
 }

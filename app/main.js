@@ -366,10 +366,11 @@ ipcMain.on('pool:apply', async (evt, opts) => {
   clearTimeout(stopTimer); stopTimer = null;
   clearTimeout(stopHardTimer); stopHardTimer = null;
   const seq = ++runSeq;
-  const hasZh = jobs.some(j => j.platform === 'zh');
-  const hasBoss = jobs.some(j => j.platform !== 'zh');
-  const primaryPlat = (hasZh && !hasBoss) ? 'zh' : 'boss';
-  const platLabel = (hasZh && hasBoss) ? 'BOSS+智联' : (hasZh ? '智联' : 'BOSS');
+  const normPlat = p => (['zh', 'nk', 'lp'].includes(p) ? p : 'boss');
+  const platSet = [...new Set(jobs.map(j => normPlat(j.platform)))];
+  const primaryPlat = platSet[0] || 'boss';
+  const PLAT_LABEL = { boss: 'BOSS', zh: '智联', nk: '牛客', lp: '猎聘' };
+  const platLabel = platSet.map(p => PLAT_LABEL[p]).join('+') || 'BOSS';
   emit('state', { running: true, platform: primaryPlat, mode: 'pool' });
 
   let taskId = '';
@@ -386,13 +387,17 @@ ipcMain.on('pool:apply', async (evt, opts) => {
       bossType: cfg.bossType,
       zhType: cfg.zhType,
       zhEdu: cfg.zhEdu,
+      nkType: cfg.nkRecruitType,
+      nkEdu: cfg.nkEdu,
+      lpType: cfg.lpType,
+      lpEdu: cfg.lpEdu,
       keywords: [...new Set(jobs.map(j => j.kw).filter(Boolean))],
       max: jobs.length,
     }, jobs.length);
     taskId = core.taskBegin({ ...meta, city: cityStr || meta.city, mode: 'pool' });
     core.taskPool(jobs);
 
-    const pre = await core.ensureChrome(primaryPlat === 'zh' ? 'zh' : 'boss');
+    const pre = await core.ensureChrome(primaryPlat === 'zh' ? 'zh' : primaryPlat === 'nk' ? 'nk' : primaryPlat === 'lp' ? 'lp' : 'boss');
     if (!pre.ok) {
       throw new Error(pre.noBrowser
         ? '没找到 Chrome 或 Edge。请先装任意一个浏览器（Windows 一般自带 Edge），装好后再试'
@@ -445,7 +450,8 @@ ipcMain.on('pool:collect', async (evt, opts) => {
   const q = (Array.isArray(opts.cities) ? opts.cities : []).map(x => String(x || '').trim()).filter(Boolean);
   if (opts.city) q.unshift(String(opts.city).trim());
   const cities = [...new Set(q)].slice(0, 6);
-  if (!cities.length) { emit('pool:notice', '请先选择城市'); return; }
+  const plat = ['zh', 'nk', 'lp'].includes(opts.platform) ? opts.platform : 'boss';
+  if (!cities.length && (plat === 'boss' || plat === 'zh')) { emit('pool:notice', '请先选择城市'); return; }
 
   running = true;
   stopRequested = false;
@@ -453,7 +459,6 @@ ipcMain.on('pool:collect', async (evt, opts) => {
   clearTimeout(stopTimer); stopTimer = null;
   clearTimeout(stopHardTimer); stopHardTimer = null;
   const seq = ++runSeq;
-  const plat = opts.platform === 'zh' ? 'zh' : 'boss';
   emit('state', { running: true, platform: plat, mode: 'collect' });
 
   let taskId = '';
@@ -466,6 +471,15 @@ ipcMain.on('pool:collect', async (evt, opts) => {
       cfg.zhMax = max;
       if (opts.zhType) cfg.zhType = opts.zhType;
       if (opts.zhEdu) cfg.zhEdu = opts.zhEdu;
+    } else if (plat === 'nk') {
+      cfg.nkMax = max;
+      if (opts.nkType) cfg.nkRecruitType = opts.nkType;
+      if (opts.nkEdu) cfg.nkEdu = opts.nkEdu;
+    } else if (plat === 'lp') {
+      cfg.lpMax = max;
+      if (opts.lpType) cfg.lpType = opts.lpType;
+      if (opts.lpEdu) cfg.lpEdu = opts.lpEdu;
+      if (opts.city) cfg.lpCity = opts.city;
     } else {
       cfg.bossMax = max;
       if (opts.bossType) cfg.bossType = opts.bossType;
@@ -476,17 +490,18 @@ ipcMain.on('pool:collect', async (evt, opts) => {
     cfg.nkKeywords = kws.slice();
     cfg.zhKeywords = kws.slice();
     cfg.lpKeywords = kws.slice();
-    cfg.city = cities[0];
+    cfg.city = cities[0] || '';
     cfg.cities = cities.slice();
     core.saveCfg(cfg);
 
     const meta = taskMeta(plat, {
-      ...opts, keywords: kws, city: cities[0], cities,
+      ...opts, keywords: kws, city: cities[0] || '', cities,
       bossType: cfg.bossType, zhType: cfg.zhType, zhEdu: cfg.zhEdu,
+      nkType: cfg.nkRecruitType, nkEdu: cfg.nkEdu, lpType: cfg.lpType, lpEdu: cfg.lpEdu,
     }, max);
     taskId = core.taskBegin({ ...meta, mode: 'collect' });
 
-    const pre = await core.ensureChrome(plat === 'zh' ? 'zh' : 'boss');
+    const pre = await core.ensureChrome(plat === 'zh' ? 'zh' : plat === 'nk' ? 'nk' : plat === 'lp' ? 'lp' : 'boss');
     if (!pre.ok) {
       throw new Error(pre.noBrowser
         ? '没找到 Chrome 或 Edge。请先装任意一个浏览器（Windows 一般自带 Edge），装好后再试'
@@ -499,7 +514,11 @@ ipcMain.on('pool:collect', async (evt, opts) => {
     };
     const acc = plat === 'zh'
       ? await core.collectZhilianCities(cdp, cities, cfg, { max, onCity })
-      : await core.collectBossCities(cdp, cities, cfg, { max, onCity });
+      : plat === 'nk'
+        ? await core.collectNowcoderCities(cdp, cities, cfg, { max, onCity })
+        : plat === 'lp'
+          ? await core.collectLiepinCities(cdp, cities, cfg, { max, onCity })
+          : await core.collectBossCities(cdp, cities, cfg, { max, onCity });
     if (seq !== runSeq) return;
 
     const finalStatus = stopRequested ? 'stopped' : ((acc.added + acc.updated) > 0 ? 'done' : 'empty');

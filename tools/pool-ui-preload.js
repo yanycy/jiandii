@@ -8,8 +8,8 @@ const JD2 = '岗位职责：1、参与 ToB SaaS 产品前端开发，负责管�
 let JOBS = [
   { id: 'j1', title: 'FDE 前线部署工程师（实习）', co: '云汐科技', sal: '200-300元/天', city: '广州', isIntern: true, kw: '前端开发', exp: '实习', edu: '本科', status: 'new', addedAt: 3, jd: JD1, platform: 'boss' },
   { id: 'j2', title: '前端开发实习生', co: '北极星网络', sal: '150-200元/天', city: '广州', isIntern: true, kw: '前端开发', exp: '实习', edu: '本科', status: 'new', addedAt: 2, jd: JD2, platform: 'zh' },
-  { id: 'j3', title: '某个没抓到 JD 的岗位', co: '某某公司', sal: '100-120元/天', city: '南宁', isIntern: true, kw: '前端开发', exp: '实习', edu: '大专', status: 'new', addedAt: 1, jd: '', platform: 'boss' },
-  { id: 'j4', title: '已经投过的岗位', co: '旧公司', sal: '120元/天', city: '广州', isIntern: true, kw: '前端开发', exp: '实习', edu: '本科', status: 'applied', addedAt: 0, jd: JD2, platform: 'boss' },
+  { id: 'j3', title: '某个没抓到 JD 的岗位', co: '某某公司', sal: '100-120元/天', city: '南宁', isIntern: true, kw: '前端开发', exp: '实习', edu: '大专', status: 'new', addedAt: 1, jd: '', platform: 'nk' },
+  { id: 'j4', title: '已经投过的岗位', co: '旧公司', sal: '120元/天', city: '广州', isIntern: true, kw: '前端开发', exp: '实习', edu: '本科', status: 'applied', addedAt: 0, jd: JD2, platform: 'lp' },
 ];
 const calls = { collect: [], cfg: [] };
 // 历史任务：三种类型各一条（采集 / 投递 / 老的海投无 mode）

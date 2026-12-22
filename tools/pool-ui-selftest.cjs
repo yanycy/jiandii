@@ -70,13 +70,18 @@ app.whenReady().then(async () => {
     return { rows: document.querySelectorAll('#poolList .prow').length, nojd: [...document.querySelectorAll('#poolList .prow')].some(x=>x.dataset.id==='j3') };`);
   ck('只看有 JD 过滤掉无 JD 岗位', r.rows === 3 && !r.nojd, r);
 
-  // 6.1) 平台筛选 + 行内平台标签
-  r = await js(`$('poolPlat').value = 'zh'; $('poolPlat').dispatchEvent(new Event('change')); await new Promise(x=>setTimeout(x,300));
-    const zhIds = [...document.querySelectorAll('#poolList .prow')].map(x=>x.dataset.id);
-    const zhTag = document.querySelector('#poolList .prow[data-id="j2"] .ptag.plat')?.textContent;
-    $('poolPlat').value = ''; $('poolPlat').dispatchEvent(new Event('change')); await new Promise(x=>setTimeout(x,300));
-    return { zhIds, zhTag, all: document.querySelectorAll('#poolList .prow').length };`);
-  ck('按平台筛选智联岗位并显示平台标签', r.zhIds.length === 1 && r.zhIds[0] === 'j2' && r.zhTag === '智联' && r.all === 3, r);
+  // 6.1) 平台筛选 + 行内平台标签（智联 / 牛客 / 猎聘 / BOSS）
+  r = await js(`
+    $('poolOnlyJd').checked = false; $('poolOnlyJd').dispatchEvent(new Event('change')); await new Promise(x=>setTimeout(x,250));
+    const pick = async v => { $('poolPlat').value = v; $('poolPlat').dispatchEvent(new Event('change')); await new Promise(x=>setTimeout(x,300));
+      return [...document.querySelectorAll('#poolList .prow')].map(x=>x.dataset.id + ':' + (x.querySelector('.ptag.plat')?.textContent || '')); };
+    const zh = await pick('zh'), nk = await pick('nk'), lp = await pick('lp'), all = await pick('');
+    return { zh, nk, lp, all };`);
+  ck('按平台筛选并显示平台标签（智联/牛客/猎聘）',
+    r.zh.length === 1 && r.zh[0] === 'j2:智联'
+    && r.nk.length === 1 && r.nk[0] === 'j3:牛客'
+    && r.lp.length === 1 && r.lp[0] === 'j4:猎聘'
+    && r.all.length === 4, r);
 
   // 7) 开始采集：带参数调用 poolCollect
   r = await js(`$('poolOnlyJd').checked = false; $('poolOnlyJd').dispatchEvent(new Event('change')); await new Promise(x=>setTimeout(x,200));
@@ -89,11 +94,24 @@ app.whenReady().then(async () => {
     const cs = window.__poolCalls.collect; const last = cs[cs.length - 1];
     return { n: cs.length, plat: last.platform, zt: last.zhType, ze: last.zhEdu, city: last.city, foot: $('footMsg').textContent };`);
   ck('智联开始采集：platform=zh 并带工作性质/学历', r.n === 2 && r.plat === 'zh' && r.zt === 'intern' && r.ze === '不限' && r.city === '广州', r);
+
+  // 7.2) 牛客 / 猎聘开始采集
+  r = await js(`setRunning(false); setPlatform('nk'); $('maxInput').value = '4'; $('btnStart').click(); await new Promise(x=>setTimeout(x,150));
+    const cs = window.__poolCalls.collect; const last = cs[cs.length - 1];
+    return { n: cs.length, plat: last.platform, nt: last.nkType, ne: last.nkEdu };`);
+  ck('牛客开始采集：platform=nk 并带岗位类型/学历', r.n === 3 && r.plat === 'nk' && r.nt === 'intern' && r.ne === '不限', r);
+  r = await js(`setRunning(false); setPlatform('lp'); S.lpCity = '广州'; $('maxInput').value = '4'; $('btnStart').click(); await new Promise(x=>setTimeout(x,150));
+    const cs = window.__poolCalls.collect; const last = cs[cs.length - 1];
+    return { n: cs.length, plat: last.platform, lt: last.lpType, le: last.lpEdu, city: last.city, cities: last.cities };`);
+  ck('猎聘开始采集：platform=lp 并带工作性质/学历/城市', r.n === 4 && r.plat === 'lp' && r.lt === 'intern' && r.le === '不限' && r.city === '广州', r);
   await js(`setRunning(false); setPlatform('boss');`);
 
-  // 8) 海投模式：取消确认不触发 start
-  r = await js(`setRunning(false); window.__confirmBackup = window.confirm; window.confirm = () => false; $('btnSea').click(); await new Promise(x=>setTimeout(x,100)); return { running: S.running };`);
-  ck('海投模式点取消不启动', r.running === false, r);
+  // 8) 海投模式：弹自定义确认窗，取消不触发 start
+  r = await js(`setRunning(false); $('btnSea').click(); await new Promise(x=>setTimeout(x,120));
+    const open = !$('confirmModal').classList.contains('hide') && /海投/.test($('cmTitle').textContent);
+    $('cmCancel').click(); await new Promise(x=>setTimeout(x,100));
+    return { open, closed: $('confirmModal').classList.contains('hide'), running: S.running };`);
+  ck('海投模式：自定义确认窗，点取消不启动', r.open && r.closed && r.running === false, r);
 
   // 9) 勾选 + 全选
   await js(`$('poolShowApplied').checked = false; $('poolShowApplied').dispatchEvent(new Event('change')); await new Promise(x=>setTimeout(x,300));`);
@@ -141,24 +159,34 @@ app.whenReady().then(async () => {
       link: document.querySelector('#pdRepBox .replink')?.getAttribute('href'), btn: $('pdRepBtn').textContent };`);
   ck('详情显示公司舆情（平台/链接/重新核查）', r.platform === '小红书' && /xiaohongshu/.test(r.link || '') && r.box.includes('公开负面') && r.btn === '重新核查', r);
 
-  // 14) 投递选中：取消不发、确认才发
-  r = await js(`window.confirm = () => false; $('poolApplyBtn').click(); await new Promise(x=>setTimeout(x,100));
-    return { apply: window.__poolCalls.apply || null, running: S.running };`);
-  ck('投递选中：取消确认不发起', !r.apply && r.running === false, r);
-  r = await js(`window.confirm = () => true; $('poolApplyBtn').click(); await new Promise(x=>setTimeout(x,120));
-    const out = { apply: (window.__poolCalls.apply || []).slice(-1)[0], running: S.running, btn: $('btnStart').querySelector('span').textContent };
+  // 14) 投递选中：自定义确认窗（列出岗位/平台），取消不发、确认才发
+  r = await js(`const n0 = (window.__poolCalls.apply || []).length; $('poolApplyBtn').click(); await new Promise(x=>setTimeout(x,160));
+    const open = !$('confirmModal').classList.contains('hide');
+    const title = $('cmTitle').textContent, rows = document.querySelectorAll('#cmBody .ac-row').length;
+    const chips = [...document.querySelectorAll('#cmBody .ac-chip')].map(x=>x.textContent).join(' | ');
+    $('cmCancel').click(); await new Promise(x=>setTimeout(x,100));
+    return { open, title, rows, chips, same: (window.__poolCalls.apply || []).length === n0, closed: $('confirmModal').classList.contains('hide'), running: S.running };`);
+  ck('投递选中：自定义确认窗（标题/岗位行/平台分布），取消不发起',
+    r.open && /确认投递 2 个岗位/.test(r.title) && r.rows === 2 && /BOSS 1/.test(r.chips) && /智联 1/.test(r.chips) && r.same && r.closed && !r.running, r);
+  r = await js(`$('poolApplyBtn').click(); await new Promise(x=>setTimeout(x,160));
+    const open = !$('confirmModal').classList.contains('hide');
+    $('cmOk').click(); await new Promise(x=>setTimeout(x,150));
+    const out = { open, apply: (window.__poolCalls.apply || []).slice(-1)[0], running: S.running, btn: $('btnStart').querySelector('span').textContent };
     setRunning(false); return out;`);
-  ck('投递选中：确认后带勾选 ids 调用 poolApply', Array.isArray(r.apply) && r.apply.length === 2 && r.apply.includes('j1') && r.apply.includes('j2') && r.running === true && r.btn === '投递中…', r);
+  ck('投递选中：确认后带勾选 ids 调用 poolApply', r.open && Array.isArray(r.apply) && r.apply.length === 2 && r.apply.includes('j1') && r.apply.includes('j2') && r.running === true && r.btn === '投递中…', r);
 
   // 15) 详情「直接投递」：只投当前岗位
   r = await js(`document.querySelector('#poolList .prow[data-id="j2"]').click(); await new Promise(x=>setTimeout(x,150));
     return { btn: $('pdApplyBtn') && $('pdApplyBtn').textContent, dis: $('pdApplyBtn') && $('pdApplyBtn').disabled, title: $('pdTitle').textContent };`);
   ck('详情出现「直接投递」按钮且可用', r.btn === '直接投递' && r.dis === false && r.title.includes('前端开发实习生'), r);
-  r = await js(`const n0 = (window.__poolCalls.apply || []).length; window.confirm = () => false;
-    $('pdApplyBtn').click(); await new Promise(x=>setTimeout(x,150));
-    return { before: n0, after: (window.__poolCalls.apply || []).length, running: S.running };`);
-  ck('直接投递：取消确认不发起', r.after === r.before && r.running === false, r);
-  r = await js(`window.confirm = () => true; $('pdApplyBtn').click(); await new Promise(x=>setTimeout(x,180));
+  r = await js(`const n0 = (window.__poolCalls.apply || []).length;
+    $('pdApplyBtn').click(); await new Promise(x=>setTimeout(x,160));
+    const open = !$('confirmModal').classList.contains('hide') && /确认投递这个岗位/.test($('cmTitle').textContent);
+    $('cmCancel').click(); await new Promise(x=>setTimeout(x,100));
+    return { open, before: n0, after: (window.__poolCalls.apply || []).length, running: S.running };`);
+  ck('直接投递：自定义确认窗，取消不发起', r.open && r.after === r.before && r.running === false, r);
+  r = await js(`$('pdApplyBtn').click(); await new Promise(x=>setTimeout(x,160));
+    $('cmOk').click(); await new Promise(x=>setTimeout(x,180));
     const out = { last: (window.__poolCalls.apply || []).slice(-1)[0], running: S.running,
       btn: $('pdApplyBtn').textContent, dis: $('pdApplyBtn').disabled,
       batchDis: $('poolApplyBtn').disabled, foot: $('footMsg').textContent };
@@ -244,27 +272,32 @@ app.whenReady().then(async () => {
   // 20) 删除：详情里删单个
   r = await js(`document.querySelector('#poolList .prow[data-id="j3"]').click(); await new Promise(x=>setTimeout(x,150));
     const n0 = (window.__poolCalls.remove || []).length;
-    window.confirm = () => false; $('pdDelBtn').click(); await new Promise(x=>setTimeout(x,150));
+    $('pdDelBtn').click(); await new Promise(x=>setTimeout(x,160));
+    const modalOpen = !$('confirmModal').classList.contains('hide');
+    $('cmCancel').click(); await new Promise(x=>setTimeout(x,120));
     const cancel = { calls: (window.__poolCalls.remove || []).length, rows: document.querySelectorAll('#poolList .prow').length };
-    window.confirm = () => true; $('pdDelBtn').click(); await new Promise(x=>setTimeout(x,450));
-    return { n0, cancel, calls: (window.__poolCalls.remove || []).slice(-1)[0],
+    $('pdDelBtn').click(); await new Promise(x=>setTimeout(x,160));
+    $('cmOk').click(); await new Promise(x=>setTimeout(x,450));
+    return { n0, modalOpen, cancel, calls: (window.__poolCalls.remove || []).slice(-1)[0],
       rows: document.querySelectorAll('#poolList .prow').length,
       hasJ3: !!document.querySelector('#poolList .prow[data-id="j3"]'),
       detailHidden: $('poolDetail').classList.contains('hide') };`);
-  ck('详情「删除」：取消不删、确认后删掉这条并收起详情',
-    r.cancel.calls === r.n0 && r.cancel.rows === 3
+  ck('详情「删除」：自定义确认窗，取消不删、确认后删掉这条并收起详情',
+    r.modalOpen && r.cancel.calls === r.n0 && r.cancel.rows === 3
       && Array.isArray(r.calls) && r.calls.length === 1 && r.calls[0] === 'j3'
       && r.rows === 2 && !r.hasJ3 && r.detailHidden, r);
 
   // 21) 删除：勾选批量删
   r = await js(`$('poolSelAll').checked = true; $('poolSelAll').dispatchEvent(new Event('change')); await new Promise(x=>setTimeout(x,120));
     const before = { n: P.sel.size, btn: $('poolRemoveBtn').textContent, dis: $('poolRemoveBtn').disabled };
-    window.confirm = () => true; $('poolRemoveBtn').click(); await new Promise(x=>setTimeout(x,500));
-    return { before, calls: (window.__poolCalls.remove || []).slice(-1)[0],
+    $('poolRemoveBtn').click(); await new Promise(x=>setTimeout(x,160));
+    const modalOpen = !$('confirmModal').classList.contains('hide');
+    $('cmOk').click(); await new Promise(x=>setTimeout(x,500));
+    return { before, modalOpen, calls: (window.__poolCalls.remove || []).slice(-1)[0],
       rows: document.querySelectorAll('#poolList .prow').length, sel: P.sel.size,
       empty: !$('poolEmpty').classList.contains('hide'), label: $('poolRemoveBtn').textContent };`);
   ck('勾选后「删除选中 (N)」可点，确认后整批删掉并清空勾选',
-    r.before.btn === '删除选中 (2)' && r.before.dis === false
+    r.before.btn === '删除选中 (2)' && r.before.dis === false && r.modalOpen
       && Array.isArray(r.calls) && r.calls.length === 2 && r.rows === 0 && r.sel === 0 && r.empty
       && r.label === '删除选中', r);
 

@@ -251,6 +251,8 @@
           <option value="">全部平台</option>
           <option value="boss">BOSS</option>
           <option value="zh">智联</option>
+          <option value="nk">牛客</option>
+          <option value="lp">猎聘</option>
         </select>
         <select class="pselect" id="poolCity"><option value="">全部城市</option></select>
         <label class="pchk"><input type="checkbox" id="poolOnlyJd"> 只看有 JD</label>
@@ -549,6 +551,21 @@
 </div>
 
 <!-- 岗位快照弹窗：历史任务里点开某一条投递，看公司 / 开场白 / 舆情 -->
+<div class="modal hide" id="confirmModal">
+  <div class="mbox cmbox">
+    <div class="mhead">
+      <b id="cmTitle">确认操作</b>
+      <span class="pgrow"></span>
+      <button class="link sm" id="cmX">取消</button>
+    </div>
+    <div class="mbody cmbody" id="cmBody"></div>
+    <div class="cfoot">
+      <button class="ghost" id="cmCancel">取消</button>
+      <button class="primary" id="cmOk">确定</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal hide" id="jobModal">
   <div class="mbox">
     <div class="mhead">
