@@ -165,20 +165,28 @@ app.whenReady().then(async () => {
     return { label: $('poolFillBtn').textContent, dis: $('poolFillBtn').disabled };`);
   ck('补全信息按钮显示缺字段数量（j3 缺 JD）', r.label === '补全信息 (1)' && r.dis === false, r);
 
-  // 17) 左侧设置卡片可收起（关键词那块自带收起，不重复加）
-  r = await js(`const grps = [...document.querySelectorAll('.sidebody > .grp')];
-    const kwGrp = grps.find(x => x.querySelector('#kwToggle'));
-    const g = grps.find(x => x.querySelector('.grpToggle'));
-    const btn = g.querySelector('.grpToggle');
-    btn.click();
-    const mid = { collapsed: g.classList.contains('collapsed'), txt: btn.textContent,
-      hidden: [...g.children].slice(1).every(el => el.offsetParent === null) };
-    btn.click();
-    const after = { collapsed: g.classList.contains('collapsed'), txt: btn.textContent };
-    return { toggles: document.querySelectorAll('.sidebody > .grp .grpToggle').length, groups: grps.length,
-      kwExtra: !!(kwGrp && kwGrp.querySelector('.grpToggle')), mid, after };`);
-  ck('每块设置都有收起按钮（关键词那块除外）', r.toggles === r.groups - 1 && r.kwExtra === false, r);
-  ck('点收起 → 内容隐藏、按钮变「展开」；再点恢复', r.mid.collapsed && r.mid.hidden && r.mid.txt === '展开' && !r.after.collapsed && r.after.txt === '收起', r);
+  // 17) 左侧设置栏整栏收起（不是每块卡片收起）
+  r = await js(`const shell = document.querySelector('.shell');
+    const btn = $('sideFoldBtn');
+    const side = document.querySelector('.side');
+    const pool = document.querySelector('.poolbody');
+    const before = { w: side.getBoundingClientRect().width, txt: btn.textContent, poolW: pool.getBoundingClientRect().width };
+    btn.click(); await new Promise(x=>setTimeout(x,240));
+    const mid = { collapsed: shell.classList.contains('side-collapsed'),
+      w: side.getBoundingClientRect().width, txt: btn.textContent,
+      bodyHidden: document.querySelector('.sidebody').offsetParent === null,
+      actionsHidden: document.querySelector('.side .actions').offsetParent === null,
+      poolW: pool.getBoundingClientRect().width,
+      saved: localStorage.getItem('jd_side_collapsed') };
+    btn.click(); await new Promise(x=>setTimeout(x,240));
+    const after = { collapsed: shell.classList.contains('side-collapsed'), w: side.getBoundingClientRect().width,
+      txt: btn.textContent, poolW: pool.getBoundingClientRect().width };
+    return { before, mid, after };`);
+  ck('点「收起侧栏」→ 整栏收成窄条，设置项和底部按钮都藏起来',
+    r.mid.collapsed && r.mid.w <= 50 && r.mid.bodyHidden && r.mid.actionsHidden && /展开设置/.test(r.mid.txt), r);
+  ck('收起后岗位池拿到多出来的宽度', r.mid.poolW - r.before.poolW > 200, r);
+  ck('收起状态记住、再点恢复原宽', r.mid.saved === '1' && !r.after.collapsed
+    && Math.abs(r.after.w - r.before.w) < 2 && /收起侧栏/.test(r.after.txt), r);
 
   // 18) 历史任务：写清是采集还是投递
   r = await js(`switchTab('rep'); await new Promise(x=>setTimeout(x,400));

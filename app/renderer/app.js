@@ -2738,38 +2738,30 @@ async function runFill() {
   finally { FILLING = false; btn.disabled = false; btn.textContent = '补全信息'; }
 }
 
-/* ---------------- 左侧设置卡片：可收起（状态记在本地） ---------------- */
-const SIDE_FOLD_KEY = 'jd_side_fold';
-function sideFoldState() {
-  try { return JSON.parse(localStorage.getItem(SIDE_FOLD_KEY) || '{}') || {}; } catch { return {}; }
+/* ---------------- 左侧设置栏：整栏收起（状态记在本地） ---------------- */
+const SIDE_COLLAPSE_KEY = 'jd_side_collapsed';
+function applySideCollapse(on, remember) {
+  const shell = document.querySelector('.shell');
+  const btn = $('sideFoldBtn');
+  if (shell) shell.classList.toggle('side-collapsed', !!on);
+  if (btn) {
+    btn.textContent = on ? '展开设置 »' : '« 收起侧栏';
+    btn.title = on ? '展开左侧设置栏（城市 / 关键词 / 数量都在里面）' : '收起整个左侧设置栏，岗位池列表会更宽';
+    btn.setAttribute('aria-expanded', on ? 'false' : 'true');
+  }
+  if (remember) { try { localStorage.setItem(SIDE_COLLAPSE_KEY, on ? '1' : '0'); } catch {} }
 }
-function sideFoldSave(st) {
-  try { localStorage.setItem(SIDE_FOLD_KEY, JSON.stringify(st)); } catch {}
-}
-function initSideFold() {
-  const store = sideFoldState();
-  document.querySelectorAll('.sidebody > .grp').forEach((g, i) => {
-    const h3 = g.querySelector('h3');
-    if (!h3 || h3.querySelector('.grpToggle')) return;
-    if (g.querySelector('#kwToggle')) return;   // 关键词那块已经自带「收起」
-    const key = g.id || ('g' + i);
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'mini grpToggle';
-    btn.textContent = '收起';
-    btn.title = '收起 / 展开这块设置（会记住）';
-    h3.appendChild(btn);
-    const apply = on => {
-      g.classList.toggle('collapsed', on);
-      btn.textContent = on ? '展开' : '收起';
-    };
-    apply(!!store[key]);
+function initSideCollapse() {
+  let on = false;
+  try { on = localStorage.getItem(SIDE_COLLAPSE_KEY) === '1'; } catch {}
+  applySideCollapse(on, false);
+  const btn = $('sideFoldBtn');
+  if (btn) {
     btn.onclick = () => {
-      const on = !g.classList.contains('collapsed');
-      apply(on);
-      const st = sideFoldState(); st[key] = on; sideFoldSave(st);
+      const shell = document.querySelector('.shell');
+      applySideCollapse(!(shell && shell.classList.contains('side-collapsed')), true);
     };
-  });
+  }
 }
 
 function collectFormCheck() {
@@ -2906,7 +2898,7 @@ function initPoolUI() {
 
   poolRefresh(false);
 }
-initSideFold();
+initSideCollapse();
 initPoolUI();
 
 init().catch(e => {

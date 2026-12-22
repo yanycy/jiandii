@@ -61,7 +61,7 @@ const filterJobs = f => {
 };
 const base = {
   state: async () => ({
-    version: '1.2.23-selftest',
+    version: '1.2.24-selftest',
     cfg: { city: '广州', cities: ['广州'], favCities: ['广州', '南宁'], keywords: ['前端开发'], bossKeywords: ['前端开发'], bossMax: 5, bossType: 'intern' },
     cities, allCities: cities,
     counts: { boss: 0, nowcoder: 0, zhilian: 0, liepin: 0 },
