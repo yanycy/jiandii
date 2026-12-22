@@ -707,19 +707,35 @@ function taskTitle(t) {
   return `${taskName(t)} · ${fmtWhen(t.updatedAt || t.createdAt)}`;
 }
 
+// 任务类型：采集只进池不投；投递是从岗位池勾选后投；海投是老的「采集后直接投」
+const TASK_MODES = {
+  collect: { label: '采集', cls: 'collect', tip: '只采集写进岗位池，没有投递' },
+  apply: { label: '投递', cls: 'apply', tip: '从岗位池勾选后投递' },
+  sea: { label: '采集+投递', cls: 'sea', tip: '海投模式：采完直接投' },
+};
+function taskMode(t) {
+  const m = String((t && t.mode) || '');
+  if (m === 'collect') return TASK_MODES.collect;
+  if (m === 'pool') return TASK_MODES.apply;
+  return TASK_MODES.sea;   // 旧记录没有 mode，当时只有一键「采集+投递」
+}
+
 function taskSubline(t) {
   if (t.legacy) return '旧版投递报告 · 没有任务快照，只能看内容';
   const st = t.stats || {};
   const kw = (t.keywords || []).slice(0, 3).join('，');
   const cond = [t.typeLabel && t.typeLabel !== '不限' ? t.typeLabel : '', t.edu || ''].filter(Boolean).join(' · ');
-  const parts = [
-    t.max > 0 ? `目标 ${t.max}` : '不限量',
-    `已投 ${st.sent || 0}`,
-    st.failed ? `失败 ${st.failed}` : '',
-    `采集 ${st.collected || 0}`,
-    kw,
-    cond,
-  ].filter(Boolean);
+  const md = taskMode(t);
+  const parts = (md === TASK_MODES.collect
+    ? [`采集 ${st.collected || 0}`, `未投递`, kw, cond]
+    : [
+      t.max > 0 ? `目标 ${t.max}` : '不限量',
+      `已投 ${st.sent || 0}`,
+      st.failed ? `失败 ${st.failed}` : '',
+      `采集 ${st.collected || 0}`,
+      kw,
+      cond,
+    ]).filter(Boolean);
   return parts.join(' · ');
 }
 
@@ -732,11 +748,12 @@ function renderTasks(list) {
   }
   wrap.innerHTML = S.tasks.map(t => {
     const hot = t.status === 'stopped' || t.status === 'failed';
+    const md = taskMode(t);
     return `
     <div class="rep${hot ? ' hot' : ''}" data-id="${esc(t.id)}">
       <div class="ic">${esc((t.platformName || t.platform || '?').slice(0, 1))}</div>
       <div class="m">
-        <div class="n">${esc(taskTitle(t))}${t.resumedBy ? '<span class="rtag">已续投</span>' : ''}</div>
+        <div class="n"><span class="rtag mode ${md.cls}" title="${esc(md.tip)}">${md.label}</span>${esc(taskTitle(t))}${t.resumedBy ? '<span class="rtag">已续投</span>' : ''}</div>
         <div class="d">${esc(taskSubline(t))}</div>
       </div>
       ${statusPill(t.status)}
@@ -763,6 +780,7 @@ async function openTask(id) {
   $('rvBody').innerHTML = buildTaskHtml(S.curTask);
   $('rvBody').scrollTop = 0;
   bindResumeBtn();
+  bindTaskRows();
   paintTaskHead();
 }
 
@@ -782,6 +800,18 @@ function paintTaskHead() {
 function bindResumeBtn() {
   const b = $('rbResume');
   if (b) b.onclick = resumeTask;
+}
+
+// 任务详情里的每一行 → 点开岗位快照（公司 / 实发开场白 / 舆情 / JD）
+function bindTaskRows() {
+  const box = $('rvBody');
+  if (!box) return;
+  box.querySelectorAll('.jrow[data-id]').forEach(el => {
+    if (!el.dataset.id) return;
+    el.onclick = () => openJobModal(el.dataset.id, {
+      title: el.dataset.title || '', co: el.dataset.co || '', sal: el.dataset.sal || '',
+    });
+  });
 }
 
 function hideTaskView() {
@@ -853,6 +883,7 @@ function buildTaskHtml(t) {
 
   h.push('<div class="rvmeta">' + [
     `<span>状态</span>${statusPill(t.status)}`,
+    `<span>类型 <em>${taskMode(t).label}</em></span>`,
     `<span>地区 <em>${esc(t.city || '全国')}</em></span>`,
     t.typeLabel ? `<span>工作性质 <em>${esc(t.typeLabel)}</em></span>` : '',
     t.edu ? `<span>学历 <em>${esc(t.edu)}</em></span>` : '',
@@ -869,9 +900,11 @@ function buildTaskHtml(t) {
 
   if ((t.sentItems || []).length) {
     h.push(`<div class="rvh">已投成功 ${t.sentItems.length}</div>`);
+    h.push('<div class="rvmeta"><span>点任意一行：看这家公司的信息、实际发出的开场白、公司舆情</span></div>');
     h.push('<div class="rvtw"><table class="rvtable"><thead><tr><th>#</th><th>公司</th><th>岗位</th><th>薪资</th></tr></thead><tbody>');
     t.sentItems.forEach((x, i) => h.push(
-      `<tr><td>${i + 1}</td><td>${esc(x.co || '—')}</td><td>${esc(x.title)}</td><td>${esc(x.sal || '面议')}</td></tr>`));
+      `<tr class="jrow" data-id="${esc(x.id || '')}" data-title="${esc(x.title || '')}" data-co="${esc(x.co || '')}" data-sal="${esc(x.sal || '')}">`
+      + `<td>${i + 1}</td><td>${esc(x.co || '—')}</td><td>${esc(x.title)}</td><td>${esc(x.sal || '面议')}</td></tr>`));
     h.push('</tbody></table></div>');
   }
 
@@ -879,7 +912,8 @@ function buildTaskHtml(t) {
     h.push(`<div class="rvh">失败 ${t.failedItems.length}</div>`);
     h.push('<div class="rvlist">');
     t.failedItems.slice(0, 60).forEach(x => h.push(
-      `<div class="rvitem"><span class="dot bad"></span><span>${esc(x.title)} <span class="reason">${esc(x.co || '—')} · ${esc(x.reason || '未知')}</span></span></div>`));
+      `<div class="rvitem jrow" data-id="${esc(x.id || '')}" data-title="${esc(x.title || '')}" data-co="${esc(x.co || '')}" data-sal="${esc(x.sal || '')}">`
+      + `<span class="dot bad"></span><span>${esc(x.title)} <span class="reason">${esc(x.co || '—')} · ${esc(x.reason || '未知')}</span></span></div>`));
     h.push('</div>');
   }
 
@@ -904,6 +938,7 @@ async function toggleTaskReport() {
     S.taskView = 'detail';
     $('rvBody').innerHTML = buildTaskHtml(t);
     bindResumeBtn();
+    bindTaskRows();
     paintTaskHead();
     $('rvBody').scrollTop = 0;
     return;
@@ -1071,6 +1106,8 @@ function setRunning(on, mode) {
   $('btnStop').disabled = false;
   $('btnStop').textContent = '停止';
   $('btnCloseBr').classList.add('hide');   // 状态一变先收起，任务结束后再按需显示
+  // 跑任务时禁用池里的投递入口（工具栏「投递选中」+ 详情「直接投递」）
+  try { syncSelUI(); } catch {}
 }
 
 /* ---------------- 事件 ---------------- */
@@ -1137,6 +1174,15 @@ bridge.on('run:done', r => {
   paint();
   refreshTasks();
   try { poolRefresh(false); } catch {}
+  if (P.applyInfo) {
+    const info = P.applyInfo; P.applyInfo = null;
+    if (info.single) {
+      const sent = (r && r.sent) || 0;
+      toast(sent
+        ? `已投递「${info.title}」，可在「显示已投递」里回看`
+        : `「${info.title}」没投出去（失败 ${(r && r.failed) || 0} · 跳过 ${(r && r.skipped) || 0}）`);
+    }
+  }
   if (r.reportFile) newLine(`\x1b[32m  ✔ 报告已保存：${r.reportFile}\x1b[0m`);
   if (r.stopped || r.aborted) {
     newLine(`\x1b[33m  ! 任务已存档，去「历史任务」点这条记录可以接着投\x1b[0m`);
@@ -1147,6 +1193,7 @@ bridge.on('run:done', r => {
 
 bridge.on('run:error', msg => {
   setRunning(false);
+  P.applyInfo = null;
   badge('bad', '出错');
   S.prog = 0;
   paint();
@@ -2161,6 +2208,7 @@ const P = {
   loading: false,
   sel: new Set(),        // 勾选的岗位 id（用于批量评估 / 生成开场白 / 投递）
   busy: false,           // 评估 / 生成中，防重复点击
+  applyInfo: null,       // 本次投递的来源（工具栏批量 / 详情单投），任务结束后提示用
   greetLimit: 180,       // 开场白字数上限（来自智能体配置 greetChars）
 };
 
@@ -2193,7 +2241,7 @@ function syncSelUI() {
   if (ev) { ev.textContent = n ? `AI 评估 (${n})` : 'AI 评估'; ev.disabled = P.busy || !n; }
   if (gr) { gr.textContent = n ? `生成开场白 (${n})` : '生成开场白'; gr.disabled = P.busy || !n; }
   if (rp) { rp.textContent = n ? `核查舆情 (${n})` : '核查舆情'; rp.disabled = P.busy || !n; }
-  if (ap) { ap.textContent = n ? `投递选中 (${n})` : '投递选中'; ap.disabled = P.busy || !n; }
+  if (ap) { ap.textContent = n ? `投递选中 (${n})` : '投递选中'; ap.disabled = P.busy || S.running || !n; }
   const all = $('poolSelAll');
   if (all) {
     const ids = P.jobs.filter(j => j.status !== 'applied').map(j => j.id);
@@ -2202,6 +2250,7 @@ function syncSelUI() {
     all.indeterminate = on > 0 && on < ids.length;
     all.disabled = !ids.length || P.busy;
   }
+  renderPdApply(P.jobs.find(j => j.id === P.curId));
 }
 
 function switchTab(t) {
@@ -2211,6 +2260,7 @@ function switchTab(t) {
   $('paneAi').classList.toggle('hide', t !== 'ai');
   if (t === 'pool') poolRefresh(false);
   if (t === 'ai') aiRefresh(false);
+  if (t === 'rep') refreshTasks();
 }
 
 function escHtml(s) {
@@ -2254,6 +2304,14 @@ function renderPool() {
   $('poolCount').textContent = st.total
     ? `当前显示 ${P.jobs.length} 个 · 池内共 ${st.total}（未投 ${st.new || 0} · 已投递 ${st.applied || 0}）`
     : '';
+  const fb = $('poolFillBtn');
+  if (fb && !FILLING) {
+    const miss = P.jobs.filter(j => !j.co || j.co === '公司未显示' || !j.jd).length;
+    fb.textContent = miss ? `补全信息 (${miss})` : '补全信息';
+    fb.title = miss
+      ? `把当前列表里这 ${miss} 个缺公司名 / JD 的岗位逐条打开详情页补全（后台标签，不影响你正在看的页）`
+      : '池里这几个岗位的公司名和 JD 都齐了';
+  }
 
   const list = $('poolList');
   const empty = $('poolEmpty');
@@ -2309,6 +2367,7 @@ function openPoolJob(id) {
   renderPdEval(j);
   renderPdRep(j);
   renderPdGreet(j);
+  renderPdApply(j);
 }
 
 function renderPdRep(j) {
@@ -2360,25 +2419,69 @@ async function runRep(ids) {
   finally { P.busy = false; syncSelUI(); }
 }
 
-function runPoolApply() {
-  if (S.running) { toast('有任务正在运行，先等它结束或点停止'); return; }
-  const ids = [...P.sel];
-  if (!ids.length) { toast('先勾选要投递的岗位'); return; }
-  const jobs = P.jobs.filter(j => P.sel.has(j.id));
+function poolApplyPrompt(jobs, single) {
   const withGreet = jobs.filter(j => j.greeting && j.greeting.text).length;
-  const sample = jobs.slice(0, 6).map(j => `· ${j.title}（${j.co || '公司未显示'}）`).join('\n') + (jobs.length > 6 ? `\n… 等共 ${jobs.length} 个` : '');
   const greetTip = withGreet
     ? `其中 ${withGreet} 个会用已保存/编辑的开场白，其余按「AI 开场白」开关处理`
     : '将按「AI 开场白」开关处理（开=现场生成，关=平台默认招呼）';
-  const okGo = window.confirm(`确认投递勾选的 ${jobs.length} 个岗位？\n\n${sample}\n\n${greetTip}\n每个约 4-6 秒，会消耗沟通额度；已失效的会自动跳过。`);
-  if (!okGo) return;
+  if (single) {
+    const j = jobs[0];
+    const meta = [j.sal, j.city].filter(Boolean).join(' · ');
+    return `确认投递这个岗位？\n\n${j.title || '（无标题）'}${j.co ? ' · ' + j.co : ''}${meta ? '\n' + meta : ''}\n\n${greetTip}\n约 4-6 秒，会消耗 1 次沟通额度；已失效会自动跳过。`;
+  }
+  const sample = jobs.slice(0, 6).map(j => `· ${j.title}（${j.co || '公司未显示'}）`).join('\n') + (jobs.length > 6 ? `\n… 等共 ${jobs.length} 个` : '');
+  return `确认投递勾选的 ${jobs.length} 个岗位？\n\n${sample}\n\n${greetTip}\n每个约 4-6 秒，会消耗沟通额度；已失效的会自动跳过。`;
+}
+
+// 投递入口：工具栏「投递选中」与详情「直接投递」共用这一段
+function startPoolApply(ids, opts) {
+  opts = opts || {};
+  if (S.running) { toast('有任务正在运行，先等它结束或点停止'); return false; }
+  const list = (ids || []).map(String).filter(Boolean);
+  if (!list.length) { toast(opts.single ? '没有可投递的岗位' : '先勾选要投递的岗位'); return false; }
+  const jobs = list.map(id => P.jobs.find(j => j.id === id)).filter(Boolean);
+  if (!jobs.length) { toast('岗位不在当前列表里，刷新后再试'); return false; }
+  if (!window.confirm(poolApplyPrompt(jobs, !!opts.single))) return false;
   logExpand();
   S.sent = S.fail = S.skip = S.seen = 0; S.prog = 0; S.lastLine = null;
   box.innerHTML = ''; paint(); autoScroll = true;
+  P.applyInfo = { single: !!opts.single, title: jobs[0].title || '这个岗位' };
   badge('run', '投递中');
   setRunning(true, 'pool');
-  $('footMsg').textContent = `正在投递选中的 ${jobs.length} 个岗位…`;
-  bridge.poolApply(ids);
+  $('footMsg').textContent = opts.single ? '正在投递这 1 个岗位…' : `正在投递选中的 ${jobs.length} 个岗位…`;
+  bridge.poolApply(jobs.map(j => j.id));
+  return true;
+}
+
+function runPoolApply() {
+  if (!P.sel.size) { toast('先勾选要投递的岗位'); return; }
+  startPoolApply([...P.sel]);
+}
+
+// 详情里「直接投递」：只投当前打开的这个岗位
+async function applyCurrentJob() {
+  if (!P.curId) { toast('先点开一个岗位'); return; }
+  if (S.running) { toast('有任务正在运行，先等它结束或点停止'); return; }
+  if (P.busy) { toast('正在评估 / 生成开场白，稍等一下再投'); return; }
+  const j = P.jobs.find(x => x.id === P.curId);
+  if (!j) { toast('这个岗位不在当前列表里，刷新后再试'); return; }
+  if (j.status === 'applied') { toast('这个岗位已经投递过了'); return; }
+  if (j.status === 'expired') { toast('这个岗位已失效，投递时会被跳过'); return; }
+
+  // 开场白改了没保存 → 先问要不要存这一版（否则发出去的是旧的 / 现生成的）
+  const typed = $('pdGreetText').value.trim();
+  const saved = (j.greeting && j.greeting.text) || '';
+  if (typed && typed !== saved) {
+    const wantSave = window.confirm('开场白有改动还没保存。\n\n投递时发的是「保存」过的那一版（没保存就按「AI 开场白」开关现生成）。\n要先保存现在这一版吗？');
+    if (wantSave) {
+      const r = await bridge.poolGreetSave(j.id, typed);
+      if (!r || !r.ok) { toast((r && r.msg) || '开场白保存失败'); return; }
+      await poolRefresh(false);
+      const fresh = P.jobs.find(x => x.id === j.id);
+      if (fresh && fresh.greeting) j.greeting = fresh.greeting;
+    }
+  }
+  startPoolApply([j.id], { single: true });
 }
 
 function renderPdEval(j) {
@@ -2417,6 +2520,28 @@ function renderPdGreet(j) {
   $('pdGreetState').textContent = g ? (g.edited ? '已保存 · 已编辑' : '已生成 · 未改') : '';
   $('pdGreetGenBtn').textContent = g ? '重新生成' : '生成开场白';
   updateGreetLen();
+}
+
+function renderPdApply(j) {
+  const btn = $('pdApplyBtn');
+  if (!btn) return;
+  if (!j) { btn.textContent = '直接投递'; btn.disabled = true; btn.title = '先点开一个岗位'; return; }
+  const st = j.status || 'new';
+  if (st === 'applied') {
+    btn.textContent = '已投递';
+    btn.disabled = true;
+    btn.title = '这个岗位已经投递过了（勾「显示已投递」能回看）';
+    return;
+  }
+  if (st === 'expired') {
+    btn.textContent = '已失效';
+    btn.disabled = true;
+    btn.title = '岗位已失效，投递时会被跳过';
+    return;
+  }
+  btn.textContent = st === 'failed' ? '重试投递' : '直接投递';
+  btn.disabled = !!S.running || !!P.busy;
+  btn.title = '只投这一个岗位（约 4-6 秒，消耗 1 次沟通额度）；发的就是下面这段开场白，改了没保存会先问你';
 }
 
 async function runEval(ids) {
@@ -2504,6 +2629,147 @@ async function saveGreetingNow() {
   const r = await bridge.poolGreetSave(P.curId, text);
   if (r && r.ok) { toast('已保存，投递时用这一版'); await poolRefresh(false); }
   else toast((r && r.msg) || '保存失败');
+}
+
+/* ---------------- 岗位快照弹窗（历史任务里点开某条投递） ---------------- */
+function closeJobModal() { $('jobModal').classList.add('hide'); }
+
+function gotoPoolJob(id) {
+  switchTab('pool');
+  P.filter.query = ''; P.filter.city = ''; P.filter.onlyJd = false; P.filter.showApplied = true;
+  $('poolSearch').value = ''; $('poolOnlyJd').checked = false; $('poolShowApplied').checked = true;
+  const sel = $('poolCity'); if (sel) sel.value = '';
+  Promise.resolve(poolRefresh(false)).then(() => {
+    if (P.jobs.some(j => j.id === id)) openPoolJob(id);
+  }).catch(() => {});
+}
+
+async function openJobModal(id, fb) {
+  if (!id) return;
+  $('jobModal').classList.remove('hide');
+  $('jmTitle').textContent = (fb && fb.title) || '岗位';
+  $('jmState').textContent = '';
+  $('jmBody').innerHTML = '<div class="msub">正在读岗位池…</div>';
+  $('jmPool').onclick = () => { closeJobModal(); gotoPoolJob(id); };
+  let r = null;
+  try { r = await bridge.poolJob(id); } catch {}
+  if (!r || !r.ok) {
+    $('jmBody').innerHTML = `<div class="msub">${esc((r && r.msg) || '读取岗位池失败')}（岗位池上限清理时可能会删掉老记录）</div>`
+      + `<div class="msub">${esc([fb && fb.co, fb && fb.sal].filter(Boolean).join(' · ') || '')}</div>`
+      + bossLinkHtml(id);
+    return;
+  }
+  renderJobModal(r.job);
+}
+
+function bossLinkHtml(id) {
+  if (!id) return '';
+  return `<div class="msec"><a class="replink" href="https://www.zhipin.com/job_detail/${encodeURIComponent(id)}.html" target="_blank" rel="noreferrer">在 BOSS 打开这个岗位</a></div>`;
+}
+
+function renderJobModal(j) {
+  $('jmTitle').textContent = j.title || '（无标题）';
+  const stMap = { applied: '已投递', expired: '已失效', failed: '投递失败', skipped: '已跳过', new: '未投递' };
+  $('jmState').textContent = stMap[j.status] || '未投递';
+  const h = [];
+  h.push(`<div class="msub">${esc([j.co || '公司未显示', j.sal, j.city, j.isIntern ? '实习' : '', j.exp, j.edu].filter(Boolean).join(' · '))}</div>`);
+  const meta2 = [j.batchId ? '批次 ' + j.batchId : '', j.kw ? '关键词「' + j.kw + '」' : '',
+    j.appliedAt ? '投递 ' + fmtTime(j.appliedAt) : ''].filter(Boolean).join(' · ');
+  if (meta2) h.push(`<div class="msub">${esc(meta2)}</div>`);
+
+  if (j.greeting && j.greeting.text) {
+    h.push(`<div class="msec"><h6>发出的开场白 <span class="hint">${j.greeting.edited ? '你编辑过' : 'AI 生成'}${j.greeting.at ? ' · ' + fmtTime(j.greeting.at) : ''}</span></h6>`
+      + `<div class="mgreet">${esc(j.greeting.text)}</div></div>`);
+  } else {
+    h.push('<div class="msec"><h6>开场白</h6><div class="msub">没有记录（走的是平台默认招呼，或还没走到发话术这一步）</div></div>');
+  }
+
+  if (j.eval && j.eval.verdict) {
+    const pts = (j.eval.points || []).map(x => `<li>${esc(x)}</li>`).join('');
+    const rk = (j.eval.risks || []).filter(Boolean).map(x => `<li>${esc(x)}</li>`).join('');
+    h.push(`<div class="msec"><h6>AI 评估 ${evalBadgeHtml(j.eval)}</h6>`
+      + (pts ? `<ul class="pdpts">${pts}</ul>` : '')
+      + (rk ? `<div class="pdrisks"><b>风险 / 缺项</b><ul>${rk}</ul></div>` : '')
+      + (j.eval.advice ? `<div class="pdadvice">建议：${esc(j.eval.advice)}</div>` : '') + '</div>');
+  }
+
+  if (j.rep && j.rep.verdict) {
+    if (j.rep.verdict === 'negative') {
+      const items = (j.rep.items || []).map(it => `<div class="repitem">
+        <div class="repihead"><span class="reptag">${esc(it.platform || '网页')}</span><span class="repdate">${it.dateKnown ? esc(it.date) : '时间未知'}</span><span class="repreason">${esc(it.reason || '负面')}</span></div>
+        <a class="replink" href="${esc(it.url || '#')}" target="_blank" rel="noreferrer">${esc(it.title || it.url || '')}</a>
+        ${it.snippet ? `<div class="repsnip">${esc(it.snippet)}</div>` : ''}
+      </div>`).join('');
+      h.push(`<div class="msec"><h6>公司舆情 <span class="hint">${j.rep.checkedAt ? fmtTime(j.rep.checkedAt) : ''}</span></h6>`
+        + `<div class="pdrepnote warn">${esc(j.rep.note || '')}</div>${items}</div>`);
+    } else {
+      h.push(`<div class="msec"><h6>公司舆情</h6><div class="pdrepnote">${esc(j.rep.note || '未检索到公开负面（信息有限）')}</div></div>`);
+    }
+  } else {
+    h.push('<div class="msec"><h6>公司舆情</h6><div class="msub">还没查过（去岗位池勾选后点「核查舆情」）</div></div>');
+  }
+
+  if (j.jd) {
+    const jd = String(j.jd);
+    h.push(`<div class="msec"><h6>岗位 JD <span class="hint">${jd.length} 字</span></h6><div class="mjd">${esc(jd.slice(0, 1600))}</div></div>`);
+  }
+  h.push(bossLinkHtml(j.id));
+  $('jmBody').innerHTML = h.join('');
+}
+
+/* ---------------- 补全池里缺的公司名 / JD ---------------- */
+let FILLING = false;
+async function runFill() {
+  if (FILLING) return;
+  if (S.running) { toast('有任务在跑，先等它结束'); return; }
+  const miss = P.jobs.filter(j => !j.co || j.co === '公司未显示' || !j.jd).length;
+  if (!miss) { toast('当前列表里的岗位公司名和 JD 都齐了'); return; }
+  const okGo = window.confirm(`补全岗位池里缺公司名 / JD 的岗位（当前筛选结果里有 ${miss} 个）？\n\n会逐个打开详情页（后台标签，不影响你正在看的页），每个约 1-2 秒。\n一次最多补 120 个，没补完的再点一次即可。`);
+  if (!okGo) return;
+  const btn = $('poolFillBtn');
+  FILLING = true; btn.disabled = true;
+  try {
+    const r = await bridge.poolFill({ limit: 120 });
+    if (!r || !r.ok) { toast((r && r.msg) || '补全失败'); return; }
+    if (!r.total) { toast(r.msg || '没有需要补的岗位'); return; }
+    toast(`补全完成：${r.fixed || 0}/${r.total} 条已更新` + (r.pending ? `，还有 ${r.pending} 条可以再点一次` : ''));
+    await poolRefresh(false);
+  } catch (e) { toast('补全失败：' + (e.message || e)); }
+  finally { FILLING = false; btn.disabled = false; btn.textContent = '补全信息'; }
+}
+
+/* ---------------- 左侧设置卡片：可收起（状态记在本地） ---------------- */
+const SIDE_FOLD_KEY = 'jd_side_fold';
+function sideFoldState() {
+  try { return JSON.parse(localStorage.getItem(SIDE_FOLD_KEY) || '{}') || {}; } catch { return {}; }
+}
+function sideFoldSave(st) {
+  try { localStorage.setItem(SIDE_FOLD_KEY, JSON.stringify(st)); } catch {}
+}
+function initSideFold() {
+  const store = sideFoldState();
+  document.querySelectorAll('.sidebody > .grp').forEach((g, i) => {
+    const h3 = g.querySelector('h3');
+    if (!h3 || h3.querySelector('.grpToggle')) return;
+    if (g.querySelector('#kwToggle')) return;   // 关键词那块已经自带「收起」
+    const key = g.id || ('g' + i);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mini grpToggle';
+    btn.textContent = '收起';
+    btn.title = '收起 / 展开这块设置（会记住）';
+    h3.appendChild(btn);
+    const apply = on => {
+      g.classList.toggle('collapsed', on);
+      btn.textContent = on ? '展开' : '收起';
+    };
+    apply(!!store[key]);
+    btn.onclick = () => {
+      const on = !g.classList.contains('collapsed');
+      apply(on);
+      const st = sideFoldState(); st[key] = on; sideFoldSave(st);
+    };
+  });
 }
 
 function collectFormCheck() {
@@ -2604,6 +2870,10 @@ function initPoolUI() {
       const b = $('poolRepBtn');
       if (b && P.busy) b.textContent = `核查舆情 ${ev.i}/${ev.n}…`;
     }
+    if (ev && ev.kind === 'fill' && ev.n) {
+      const b = $('poolFillBtn');
+      if (b) b.textContent = `补全中 ${ev.i}/${ev.n}…`;
+    }
   });
   $('pdClose').addEventListener('click', () => {
     P.curId = '';
@@ -2612,12 +2882,19 @@ function initPoolUI() {
   });
   $('pdEvalBtn').addEventListener('click', () => { if (P.curId) runEval([P.curId]); });
   $('pdGreetGenBtn').addEventListener('click', () => { if (P.curId) runGreet(P.curId); });
+  $('pdApplyBtn').addEventListener('click', () => applyCurrentJob());
   $('pdGreetSaveBtn').addEventListener('click', () => saveGreetingNow());
   $('pdGreetText').addEventListener('input', () => {
     updateGreetLen();
     const cur = P.jobs.find(x => x.id === P.curId);
     if (cur && cur.greeting) $('pdGreetState').textContent = '有改动，记得保存';
     else if ($('pdGreetText').value.trim()) $('pdGreetState').textContent = '有改动，记得保存';
+  });
+  $('poolFillBtn').addEventListener('click', () => runFill());
+  $('jmClose').addEventListener('click', () => closeJobModal());
+  $('jobModal').addEventListener('click', e => { if (e.target === $('jobModal')) closeJobModal(); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !$('jobModal').classList.contains('hide')) closeJobModal();
   });
 
   // 开场白字数上限跟着智能体设置走（缺省 180）
@@ -2629,6 +2906,7 @@ function initPoolUI() {
 
   poolRefresh(false);
 }
+initSideFold();
 initPoolUI();
 
 init().catch(e => {

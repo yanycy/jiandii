@@ -52,6 +52,8 @@ contextBridge.exposeInMainWorld('api', {
   poolGreetSave: (id, text) => ipcRenderer.invoke('pool:greetSave', id, text),
   poolRep: ids => ipcRenderer.invoke('pool:rep', ids || []),
   poolApply: ids => ipcRenderer.send('pool:apply', { ids: ids || [] }),
+  poolJob: id => ipcRenderer.invoke('pool:job', id),
+  poolFill: opts => ipcRenderer.invoke('pool:fill', opts || {}),
 
   // 版本更新
   checkUpdate: () => ipcRenderer.invoke('update:check'),  downloadUpdate: v => ipcRenderer.invoke('update:download', v),

@@ -1112,7 +1112,7 @@ html[data-theme="light"] .upcard{box-shadow:0 26px 60px -28px rgba(30,48,60,.35)
 .pdadvice{margin-top:6px;color:var(--txt)}
 .pgreet{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--txt);font-size:12px;line-height:1.65;font-family:inherit;padding:8px 10px;resize:vertical;outline:none;min-height:76px}
 .pgreet:focus{border-color:var(--acc)}
-.pgreetbar{display:flex;align-items:center;gap:6px;margin-top:6px}
+.pgreetbar{display:flex;align-items:center;gap:6px;row-gap:6px;flex-wrap:wrap;margin-top:6px}
 
 /* ================= 岗位池 · 舆情 / 投递 ================= */
 .prep{font-size:10px;padding:3px 6px;border-radius:5px;white-space:nowrap;border:1px solid var(--line);color:var(--txt3)}
@@ -1131,3 +1131,50 @@ html[data-theme="light"] .upcard{box-shadow:0 26px 60px -28px rgba(30,48,60,.35)
 .replink{display:block;font-size:12px;color:var(--txt);text-decoration:none;line-height:1.5}
 .replink:hover{color:var(--acc);text-decoration:underline}
 .repsnip{margin-top:2px;font-size:11px;color:var(--txt3);line-height:1.55}
+/* ================= 详情页动作按钮（评估 / 查该公司舆情 / 重新核查） ================= */
+/* 原来只是小号文字链接，浅色背景上看着像标题的一部分，点不着的感觉 —— 加边框做成看得清的按钮 */
+.pdsec h5 .link.sm{
+  border:1px solid var(--line2);border-radius:8px;background:var(--panel);
+  padding:3px 10px;font-size:11.5px;color:var(--acc);cursor:pointer;
+  display:inline-flex;align-items:center;gap:4px;text-decoration:none;font-weight:500;
+}
+.pdsec h5 .link.sm:hover{border-color:var(--acc);background:var(--acc-bg);color:var(--acc);text-decoration:none}
+.pdsec h5 .link.sm:disabled{opacity:.45;cursor:not-allowed}
+.pdsec h5 .link.sm:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+
+/* ================= 左侧设置卡片可收起 ================= */
+.grp>h3 .grpToggle{margin-left:8px;flex:none}
+.grp.collapsed>h3{margin-bottom:0}
+.grp.collapsed>*:not(h3){display:none!important}
+
+/* ================= 历史任务：类型标签 / 可点行 ================= */
+.rtag.mode{margin-left:0;margin-right:6px;font-weight:600}
+.rtag.mode.collect{color:var(--acc);border-color:var(--acc);background:var(--acc-bg)}
+.rtag.mode.apply{color:var(--ok);border-color:var(--ok);background:rgba(76,195,138,.12)}
+.rtag.mode.sea{color:var(--warn);border-color:var(--warn);background:rgba(227,174,92,.12)}
+.rvtable tbody tr.jrow{cursor:pointer}
+.rvtable tbody tr.jrow:hover{background:var(--acc-bg)}
+.rvitem.jrow{cursor:pointer;border-radius:8px}
+.rvitem.jrow:hover{background:var(--acc-bg)}
+
+/* ================= 岗位快照弹窗 ================= */
+.modal{position:fixed;inset:0;z-index:90;display:grid;place-items:center;background:rgba(8,12,18,.5);animation:upfade .18s ease}
+html[data-theme="light"] .modal{background:rgba(30,42,55,.32)}
+.modal.hide{display:none}
+.mbox{
+  width:640px;max-width:calc(100vw - 48px);max-height:84vh;
+  display:flex;flex-direction:column;
+  background:var(--bg2);border:1px solid var(--line);border-radius:16px;
+  box-shadow:0 30px 70px -30px rgba(0,0,0,.7);
+  animation:uppop .22s cubic-bezier(.2,.8,.3,1);
+}
+html[data-theme="light"] .mbox{box-shadow:0 26px 60px -28px rgba(30,48,60,.35)}
+.mhead{display:flex;align-items:center;gap:8px;padding:13px 16px 11px;border-bottom:1px solid var(--line);flex:none}
+.mhead b{font-size:13px;color:var(--txt);max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mhead .ghost,.mhead .link{width:auto;flex:none}
+.mbody{padding:12px 16px 18px;overflow-y:auto;font-size:12px;color:var(--txt2);line-height:1.7;user-select:text}
+.msub{font-size:11px;color:var(--txt3);margin-bottom:6px}
+.msec{margin-top:14px}
+.msec h6{margin:0 0 6px;font-size:11.5px;color:var(--txt2);font-weight:600;display:flex;align-items:center;gap:6px}
+.mjd{white-space:pre-wrap;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;max-height:240px;overflow-y:auto;font-size:11.5px;line-height:1.7}
+.mgreet{white-space:pre-wrap;background:var(--acc-bg);border:1px solid var(--acc);border-radius:10px;padding:10px 12px;font-size:12px;color:var(--txt);line-height:1.7}

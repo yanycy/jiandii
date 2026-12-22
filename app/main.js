@@ -112,6 +112,7 @@ function scheduleUpdateChecks() {
 // ------------------------------------------------------------------ 窗口
 let win = null;
 let running = false;
+let filling = false;            // 正在后台补全公司名/JD（与任务互斥，避免抢同一个浏览器）
 let stopRequested = false;   // 本轮是否被用户手动停止
 let runSeq = 0;              // 每轮任务一个序号，用于丢弃已被强制收尾的旧结果
 let stopTimer = null;        // 6 秒：断开浏览器连接
@@ -289,6 +290,43 @@ ipcMain.handle('pool:greetSave', (e, id, text) => {
   catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
 });
 
+// 任务详情里点一行，看这条岗位的公司信息 / 实发开场白 / 舆情
+ipcMain.handle('pool:job', (e, id) => {
+  try {
+    const j = core.poolApi.get(String(id || ''));
+    return j ? { ok: true, job: j } : { ok: false, msg: '岗位池里已经没有这条记录了' };
+  } catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
+});
+
+// 补全池里缺的公司名 / JD（老数据用；逐条开后台标签读详情页）
+ipcMain.handle('pool:fill', async (e, opts) => {
+  opts = opts || {};
+  if (running) return { ok: false, msg: '有任务正在运行，先等它结束再补' };
+  if (filling) return { ok: false, msg: '正在补全中，别重复点' };
+  try {
+    const all = (core.poolApi.list({ showApplied: true }).jobs) || [];
+    const need = all.filter(j => !j.co || !j.jd || j.co === '公司未显示');
+    if (!need.length) return { ok: true, total: 0, fixed: 0, msg: '池里没有缺公司名 / JD 的岗位' };
+    const limit = Math.max(1, Math.min(Number(opts.limit) || 120, 400));
+    filling = true;
+    emit('pool:event', { kind: 'fill', i: 0, n: Math.min(need.length, limit) });
+    const pre = await core.ensureChrome('boss');
+    if (!pre.ok) throw new Error(pre.noBrowser
+      ? '没找到 Chrome 或 Edge。请先装任意一个浏览器（Windows 一般自带 Edge），装好后再试'
+      : '浏览器调试通道未就绪，请查看运行日志里的排查提示');
+    const cdp = await core.getCdp();
+    const r = await core.fillPoolInfo(cdp, need, {
+      limit,
+      onProgress: (i, n) => emit('pool:event', { kind: 'fill', i, n }),
+    });
+    return { ok: true, ...r, pending: Math.max(0, need.length - (r.total || 0)) };
+  } catch (err) {
+    return { ok: false, msg: (err && err.message) || String(err) };
+  } finally {
+    filling = false;
+  }
+});
+
 ipcMain.handle('pool:rep', async (e, ids) => {
   try {
     const st = core.agentApi.state();
@@ -299,6 +337,7 @@ ipcMain.handle('pool:rep', async (e, ids) => {
 
 ipcMain.on('pool:apply', async (evt, opts) => {
   if (running) { emit('pool:error', '任务正在运行中'); return; }
+  if (filling) { emit('pool:error', '正在补全公司名，等它补完再投'); return; }
   opts = opts || {};
   const ids = (Array.isArray(opts.ids) ? opts.ids : []).map(String).filter(Boolean);
   if (!ids.length) { emit('pool:error', '先勾选要投递的岗位'); return; }
@@ -381,6 +420,7 @@ ipcMain.on('pool:apply', async (evt, opts) => {
 
 ipcMain.on('pool:collect', async (evt, opts) => {
   if (running) { emit('pool:error', '任务正在运行中'); return; }
+  if (filling) { emit('pool:error', '正在补全公司名，等它补完再采集'); return; }
   opts = opts || {};
   const kws = Array.isArray(opts.keywords) ? opts.keywords.map(s => String(s).trim()).filter(Boolean) : [];
   if (!kws.length) { emit('pool:error', '还没有填写检索关键词 —— 在左侧「检索关键词」里填几个，用空格分隔'); return; }

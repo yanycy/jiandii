@@ -263,6 +263,7 @@
         <button class="ghost sm poolapply" id="poolApplyBtn" disabled title="只投勾选的岗位（逐个进详情页点沟通并发开场白）">投递选中</button>
         <span class="pcount" id="poolCount"></span>
         <span class="pgrow"></span>
+        <button class="ghost sm" id="poolFillBtn" title="把池里缺公司名 / JD 的岗位逐条打开详情页补全（后台标签，不影响你正在看的页）">补全信息</button>
         <button class="ghost sm" id="poolRefresh" title="重新读岗位池">刷新</button>
       </div>
       <div class="poolbody">
@@ -289,6 +290,7 @@
             <h5>开场白 <span class="hint" id="pdGreetState"></span></h5>
             <textarea class="pgreet" id="pdGreetText" rows="4" spellcheck="false" placeholder="点「生成开场白」按岗位 JD + 知识库写一句；可以改，保存后投递时用你改过的版本"></textarea>
             <div class="pgreetbar">
+              <button class="ghost sm poolapply" id="pdApplyBtn" disabled title="只投这一个岗位（约 4-6 秒，消耗 1 次沟通额度）；发的就是下面这段开场白，改了没保存会先问你">直接投递</button>
               <span class="hint" id="pdGreetLen"></span>
               <span class="pgrow"></span>
               <button class="ghost sm" id="pdGreetGenBtn">生成开场白</button>
@@ -550,6 +552,20 @@
       <button class="ghost" id="upLater">稍后再说</button>
       <button class="primary" id="upNow">立即更新</button>
     </div>
+  </div>
+</div>
+
+<!-- 岗位快照弹窗：历史任务里点开某一条投递，看公司 / 开场白 / 舆情 -->
+<div class="modal hide" id="jobModal">
+  <div class="mbox">
+    <div class="mhead">
+      <b id="jmTitle">岗位</b>
+      <span class="hint" id="jmState"></span>
+      <span class="pgrow"></span>
+      <button class="link sm" id="jmPool">在岗位池打开</button>
+      <button class="ghost sm" id="jmClose">关闭</button>
+    </div>
+    <div class="mbody" id="jmBody"></div>
   </div>
 </div>
 

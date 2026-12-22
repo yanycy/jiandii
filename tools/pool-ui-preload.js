@@ -12,6 +12,34 @@ let JOBS = [
   { id: 'j4', title: '已经投过的岗位', co: '旧公司', sal: '120元/天', city: '广州', isIntern: true, kw: '前端开发', exp: '实习', edu: '本科', status: 'applied', addedAt: 0, jd: JD2 },
 ];
 const calls = { collect: [], cfg: [] };
+// 历史任务：三种类型各一条（采集 / 投递 / 老的海投无 mode）
+const TASKS = [
+  { id: 't-collect', platform: 'boss', platformName: 'BOSS 直聘', mode: 'collect', city: '南宁',
+    keywords: ['FDE前线部署工程师'], max: 5, typeLabel: '实习', status: 'done',
+    createdAt: 1797917000000, updatedAt: 1797917600000,
+    stats: { collected: 30, sent: 0, failed: 0, skipped: 0 }, sentItems: [], failedItems: [], pool: [], reportFile: '' },
+  { id: 't-apply', platform: 'boss', platformName: 'BOSS 直聘', mode: 'pool', city: '南宁',
+    keywords: ['FDE前线部署工程师'], max: 1, typeLabel: '实习', status: 'done',
+    createdAt: 1797917500000, updatedAt: 1797917700000,
+    stats: { collected: 1, sent: 1, failed: 0, skipped: 0 },
+    sentItems: [{ id: 'j1', title: 'FDE 前线部署工程师（实习）', co: '云汐科技', sal: '200-300元/天', city: '广州' }],
+    failedItems: [], pool: [{ id: 'j1', title: 'FDE 前线部署工程师（实习）', co: '云汐科技' }],
+    reportFile: '投递报告_BOSS_南宁_20261222_1403.md' },
+  { id: 't-sea', platform: 'boss', platformName: 'BOSS 直聘', city: '广州',
+    keywords: ['前端开发'], max: 20, typeLabel: '实习', status: 'done',
+    createdAt: 1797916000000, updatedAt: 1797916100000,
+    stats: { collected: 15, sent: 12, failed: 1, skipped: 2 }, sentItems: [], failedItems: [], pool: [], reportFile: '' },
+];
+const JOB_DETAIL = {
+  id: 'j1', title: 'FDE 前线部署工程师（实习）', co: '云汐科技', sal: '200-300元/天', city: '广州',
+  isIntern: true, exp: '实习', edu: '本科', status: 'applied', batchId: 'b-20261222-1333',
+  kw: 'FDE前线部署工程师', appliedAt: 1797917700000,
+  greeting: { text: '2027 届计算机专业，实习 7 个月……（改过）', edited: true, at: 1797917700000 },
+  eval: { verdict: '推荐', points: ['做过 Vue3 + TS 完整项目'], risks: [], advice: '优先投', at: 1797917600000, model: 'deepseek-v4-flash' },
+  rep: { verdict: 'negative', checkedAt: 1797917700000, note: '近 2 年检索到 1 条公开负面（共查 6 组关键词）',
+    items: [{ platform: '小红书', date: '2026-03-02', dateKnown: true, title: '云汐科技入职体验分享', snippet: '有员工提到绩效延迟发放', url: 'https://www.xiaohongshu.com/explore/abc', reason: '欠薪' }] },
+  jd: '岗位职责：负责 AI 产品现场部署、环境搭建与调试；对接客户需求完成数据接入与联调。',
+};
 const filterJobs = f => {
   f = f || {};
   const q = String(f.query || '').toLowerCase();
@@ -33,7 +61,7 @@ const filterJobs = f => {
 };
 const base = {
   state: async () => ({
-    version: '1.2.21-selftest',
+    version: '1.2.22-selftest',
     cfg: { city: '广州', cities: ['广州'], favCities: ['广州', '南宁'], keywords: ['前端开发'], bossKeywords: ['前端开发'], bossMax: 5, bossType: 'intern' },
     cities, allCities: cities,
     counts: { boss: 0, nowcoder: 0, zhilian: 0, liepin: 0 },
@@ -83,6 +111,15 @@ const base = {
     return { ok: true, companies: (ids || []).length, done: (ids || []).length, negative: neg, cached: 0, fail: 0 };
   },
   poolApply: ids => { calls.apply = calls.apply || []; calls.apply.push((ids || []).slice()); },
+  poolJob: async id => (String(id) === JOB_DETAIL.id
+    ? { ok: true, job: JOB_DETAIL }
+    : { ok: false, msg: '岗位池里已经没有这条记录了' }),
+  poolFill: async () => ({ ok: true, total: 0, fixed: 0, msg: '池里没有缺公司名 / JD 的岗位' }),
+  tasks: async () => TASKS.map(t => JSON.parse(JSON.stringify(t))),
+  getTask: async id => {
+    const t = TASKS.find(x => x.id === String(id));
+    return t ? { ok: true, task: JSON.parse(JSON.stringify(t)) } : { ok: false, msg: '没有这条任务记录' };
+  },
   start: () => {},
   stop: () => {},
   agentState: async () => ({ hasKey: true, greetAi: true, greetChars: 180 }),

@@ -985,8 +985,19 @@ const BOSS_SEL_JS = `(()=>{
     if(!id||id.length<6){ stat.badHref++; continue; }
     if(seen.has(id)){ stat.dup++; continue; } seen.add(id);
     let p=a; for(let i=0;i<4;i++) if(p.parentElement) p=p.parentElement;
+    // 公司名：BOSS 2026 版卡片把公司放在页脚 .boss-name（a[href*="/gongsi/"] 里），
+    // 只靠卡片文字行猜会漏掉「启德教育」「人人游戏」这类不带 公司/科技 后缀的名字
+    const card=a.closest('li')||a.closest('[class*="job-card"]')||p;
+    const txt=el=>String((el&&el.innerText)||'').replace(/\\s+/g,' ').trim();
+    let co='';
+    for(const s of ['.boss-name','.company-name','[class*="company-name"]','a[href*="/gongsi/"]']){
+      let e=null; try{ e=card.querySelector(s); }catch{}
+      const t=txt(e);
+      if(t && t.length>=2 && t.length<=30 && !/(先生|女士)$/.test(t)){ co=t; break; }
+    }
+    const loc=txt(card.querySelector('.company-location'))||txt(card.querySelector('[class*="job-area"]'));
     const lines=(p.innerText||'').split('\\n').map(s=>s.trim()).filter(Boolean);
-    out.push({id,href:h,lines:lines.slice(0,9)});
+    out.push({id,href:h,co,loc,lines:lines.slice(0,12)});
   }
   return JSON.stringify({items:out,stat});})()`;
 
@@ -1004,8 +1015,22 @@ const BOSS_JD_JS = `(()=>{
   if(t) title=clean((t.innerText||'').split('\\n')[0]);
   const s1=first(['.job-banner .salary','.job-detail-summary__salary','.job-banner .info-primary .salary','.salary']);
   if(s1) sal=clean(s1.innerText).split('\\n')[0];
-  const c1=first(['.job-banner .company-info a','.job-banner .company-name','.job-detail-summary__company-name','.company-info .name','.job-banner .info-company a']);
+  const c1=first(['.job-banner .company-info a','.job-banner .company-name','.job-detail-summary__company-name','.job-banner .info-company a']);
   if(c1) co=clean(c1.innerText).split('\\n')[0];
+  // 公司名三级兜底（详情页那批选择器多半已失效，实测都取不到）：
+  // 1) 页面标题「岗位」_公司名招聘-BOSS直聘 最稳；2) 公司区块/公司链接里的文字
+  if(!co || co===title){
+    const m=String(document.title||'').match(/」[\\s_]*([^_｜|]{2,30}?)招聘/);
+    if(m){ const t0=clean(m[1]); if(t0 && t0!==title) co=t0; }
+  }
+  if(!co || co===title){
+    co='';
+    for(const e of document.querySelectorAll('.company-info, a[href*="/gongsi/"]')){
+      const t0=clean(e.innerText).split('\\n')[0].replace(/^公司基本信息\\s*/,'').trim();
+      if(t0 && t0.length>=2 && t0.length<=30 && t0!==title
+        && !/元|K$|招聘|职位|查看所有|相似|安全提示|公司基本信息|竞争力/.test(t0)){ co=t0; break; }
+    }
+  }
   const cands=['.job-sec-text','.job-detail-section .job-sec-text','.job-detail-section','.job-sec','.detail-content','.job-detail','[class*="job-sec"]'];
   const seen=[];
   for(const sel of cands){
@@ -1055,9 +1080,17 @@ function parseBossCard(x) {
   const rest = L.slice(2);
   const edu = rest.find(l => BOSS_EDU_RE.test(l) && !/元\/天|天\/周/.test(l) && l.length <= 12) || '';
   const expLine = rest.find(l => BOSS_EXP_RE.test(l)) || '';
-  const area = rest.find(l => BOSS_AREA_RE.test(l) && l.length <= 12) || '';
-  const co = rest.find(l => BOSS_CO_RE.test(l) && !BOSS_EDU_RE.test(l) && !BOSS_EXP_RE.test(l)
-    && !BOSS_AREA_RE.test(l) && l !== area && l !== edu) || '';
+  const areaLine = rest.find(l => BOSS_AREA_RE.test(l) && l.length <= 16) || '';
+  // 地区优先用页脚的 .company-location（不会被「本科」「在校/应届」这些标签挤掉）
+  const area = String(x.loc || '').trim() || areaLine;
+  const junk = l => /元\/天|天\/周|元\/月|元\/时|^[Kk]$|\d+-?\d*K$|^(实习|实习生|实习岗|在校\/应届|应届生|在校生)$|(先生|女士)$/.test(l)
+    || l === areaLine || l === area || l === edu || l === expLine || l === title || l === sal;
+  // 公司名：先用卡片 DOM 里的 .boss-name（最准），取不到再按公司后缀/剩余行兜底
+  const coDom = String(x.co || '').trim();
+  const co = coDom
+    || rest.find(l => BOSS_CO_RE.test(l) && !junk(l))
+    || rest.find(l => l.length >= 2 && l.length <= 30 && !junk(l))
+    || '';
   const exp = isIntern ? '实习' : (expLine || '');
   return { id: x.id, href: x.href || '', title, sal, exp, edu, co, area, isIntern };
 }
@@ -1095,8 +1128,8 @@ function bossDetailUrl(job) {
   return base;
 }
 
-async function captureJds(cdp, jobs, { limit = JD_CAPTURE_MAX, onProgress = null } = {}) {
-  const todo = jobs.filter(j => j && j.id && !j.jd).slice(0, limit);
+async function captureJds(cdp, jobs, { limit = JD_CAPTURE_MAX, onProgress = null, needJd = true, needCo = false } = {}) {
+  const todo = jobs.filter(j => j && j.id && ((needJd && !j.jd) || (needCo && !j.co))).slice(0, limit);
   const skipped = Math.max(0, jobs.length - todo.length);
   if (!todo.length) return { ok: 0, fail: 0, skipped, why: '' };
   let targetId = '', sessionId = '';
@@ -3713,6 +3746,10 @@ export async function applyPoolJobs(cdp, jobs, cfg) {
               co: (jdCo && jdCo !== jdInfo.title && jdCo.length <= 30) ? jdCo : job.co,
               jd: jdInfo.jd || job.jd || '',
             };
+            // 列表页经常取不到公司名，详情页读到了就顺手回补进池，免得池里一直「公司未显示」
+            if (!job.co && gJob.co && String(gJob.co).length <= 30) {
+              try { Pool.patchJob(job.id, { co: gJob.co }); job.co = gJob.co; } catch {}
+            }
             try {
               const g = await Agt.greetForJob(gJob);
               if (g && g.ok && g.text) { text = g.text; src = '现场生成'; }
@@ -3721,7 +3758,11 @@ export async function applyPoolJobs(cdp, jobs, cfg) {
           if (text) {
             try {
               const sr = await Agt.sendGreetingToChat(cdp, text, { knownIds: pageIds0, preferId: cdp.targetId });
-              if (sr && sr.ok) log(`     ${C.g('✉')} 已发开场白（${src}）：${text.slice(0, 40)}${text.length > 40 ? '…' : ''}`);
+              if (sr && sr.ok) {
+                // 实发的话术存回岗位池：历史任务里点开就能看到这条到底发了什么
+                try { Pool.saveGreeting(job.id, text, !!(job.greeting && job.greeting.edited)); } catch {}
+                log(`     ${C.g('✉')} 已发开场白（${src}）：${text.slice(0, 40)}${text.length > 40 ? '…' : ''}`);
+              }
               else warn(`     开场白没发出（${(sr && sr.why) || '未知'}），沿用平台默认招呼`);
             } catch (e) { warn('     开场白发送出错，沿用平台默认招呼：' + e.message.slice(0, 60)); }
           }
@@ -3750,6 +3791,25 @@ export async function applyPoolJobs(cdp, jobs, cfg) {
   saveHist(hist);
   taskSkip(skipped);
   return { sent, failed, skipped, total, aborted: ABORTED };
+}
+
+// 补全岗位池里缺的公司名 / JD：池里老数据很多是没有公司名的（早期卡片解析只认
+// 「公司/科技/有限」这类后缀），这里逐条开后台标签读详情页把字段补回来，不重新搜索
+export async function fillPoolInfo(cdp, jobs, opts = {}) {
+  const limit = Math.max(1, Math.min(Number(opts.limit) || 200, 400));
+  const list = (jobs || []).filter(j => j && j.id && (!j.co || !j.jd)).slice(0, limit);
+  if (!list.length) return { ok: 0, fail: 0, total: 0, fixed: 0, empty: true };
+  await cdp.attachPage('zhipin.com');
+  // JD 和公司名一起补：有的岗位只缺 JD、有的只缺公司名，两样都要重新读详情页
+  const r = await captureJds(cdp, list, { limit, needJd: true, needCo: true, onProgress: opts.onProgress });
+  let fixed = 0;
+  for (const j of list) {
+    const patch = {};
+    if (j.co) patch.co = j.co;
+    if (j.jd) { patch.jd = j.jd; patch.jdAt = Date.now(); }
+    if (Object.keys(patch).length) { try { Pool.patchJob(j.id, patch); fixed++; } catch {} }
+  }
+  return { ok: r.ok, fail: r.fail, total: list.length, fixed, why: r.why || '' };
 }
 
 // 岗位池对外接口（供图形界面调用）

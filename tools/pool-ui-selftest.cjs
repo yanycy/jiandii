@@ -135,6 +135,84 @@ app.whenReady().then(async () => {
     setRunning(false); return out;`);
   ck('投递选中：确认后带勾选 ids 调用 poolApply', Array.isArray(r.apply) && r.apply.length === 2 && r.apply.includes('j1') && r.apply.includes('j2') && r.running === true && r.btn === '投递中…', r);
 
+  // 15) 详情「直接投递」：只投当前岗位
+  r = await js(`document.querySelector('#poolList .prow[data-id="j2"]').click(); await new Promise(x=>setTimeout(x,150));
+    return { btn: $('pdApplyBtn') && $('pdApplyBtn').textContent, dis: $('pdApplyBtn') && $('pdApplyBtn').disabled, title: $('pdTitle').textContent };`);
+  ck('详情出现「直接投递」按钮且可用', r.btn === '直接投递' && r.dis === false && r.title.includes('前端开发实习生'), r);
+  r = await js(`const n0 = (window.__poolCalls.apply || []).length; window.confirm = () => false;
+    $('pdApplyBtn').click(); await new Promise(x=>setTimeout(x,150));
+    return { before: n0, after: (window.__poolCalls.apply || []).length, running: S.running };`);
+  ck('直接投递：取消确认不发起', r.after === r.before && r.running === false, r);
+  r = await js(`window.confirm = () => true; $('pdApplyBtn').click(); await new Promise(x=>setTimeout(x,180));
+    const out = { last: (window.__poolCalls.apply || []).slice(-1)[0], running: S.running,
+      btn: $('pdApplyBtn').textContent, dis: $('pdApplyBtn').disabled,
+      batchDis: $('poolApplyBtn').disabled, foot: $('footMsg').textContent };
+    setRunning(false); return out;`);
+  ck('直接投递：确认后只带当前岗位，跑任务时两个投递入口都禁用',
+    Array.isArray(r.last) && r.last.length === 1 && r.last[0] === 'j2' && r.running === true
+      && r.dis === true && r.batchDis === true && /这 1 个岗位/.test(r.foot), r);
+  r = await js(`const out = { btn: $('pdApplyBtn').textContent, dis: $('pdApplyBtn').disabled };
+    $('poolShowApplied').checked = true; $('poolShowApplied').dispatchEvent(new Event('change')); await new Promise(x=>setTimeout(x,350));
+    document.querySelector('#poolList .prow[data-id="j4"]').click(); await new Promise(x=>setTimeout(x,150));
+    const applied = { btn: $('pdApplyBtn').textContent, dis: $('pdApplyBtn').disabled };
+    $('poolShowApplied').checked = false; $('poolShowApplied').dispatchEvent(new Event('change')); await new Promise(x=>setTimeout(x,300));
+    return { back: out, applied };`);
+  ck('取消后按钮恢复可用', r.back.btn === '直接投递' && r.back.dis === false, r.back);
+  ck('已投递岗位：按钮变「已投递」且不可点', r.applied.btn === '已投递' && r.applied.dis === true, r.applied);
+
+  // 16) 补全信息按钮：按「缺公司名 / JD 的岗位数」出数字
+  r = await js(`switchTab('pool'); await new Promise(x=>setTimeout(x,300));
+    return { label: $('poolFillBtn').textContent, dis: $('poolFillBtn').disabled };`);
+  ck('补全信息按钮显示缺字段数量（j3 缺 JD）', r.label === '补全信息 (1)' && r.dis === false, r);
+
+  // 17) 左侧设置卡片可收起（关键词那块自带收起，不重复加）
+  r = await js(`const grps = [...document.querySelectorAll('.sidebody > .grp')];
+    const kwGrp = grps.find(x => x.querySelector('#kwToggle'));
+    const g = grps.find(x => x.querySelector('.grpToggle'));
+    const btn = g.querySelector('.grpToggle');
+    btn.click();
+    const mid = { collapsed: g.classList.contains('collapsed'), txt: btn.textContent,
+      hidden: [...g.children].slice(1).every(el => el.offsetParent === null) };
+    btn.click();
+    const after = { collapsed: g.classList.contains('collapsed'), txt: btn.textContent };
+    return { toggles: document.querySelectorAll('.sidebody > .grp .grpToggle').length, groups: grps.length,
+      kwExtra: !!(kwGrp && kwGrp.querySelector('.grpToggle')), mid, after };`);
+  ck('每块设置都有收起按钮（关键词那块除外）', r.toggles === r.groups - 1 && r.kwExtra === false, r);
+  ck('点收起 → 内容隐藏、按钮变「展开」；再点恢复', r.mid.collapsed && r.mid.hidden && r.mid.txt === '展开' && !r.after.collapsed && r.after.txt === '收起', r);
+
+  // 18) 历史任务：写清是采集还是投递
+  r = await js(`switchTab('rep'); await new Promise(x=>setTimeout(x,400));
+    const rows = [...document.querySelectorAll('#taskList .rep[data-id]')];
+    return { n: rows.length, badges: rows.map(x => x.querySelector('.rtag.mode')?.textContent),
+      subs: rows.map(x => x.querySelector('.d')?.textContent),
+      titles: rows.map(x => x.querySelector('.n')?.textContent) };`);
+  ck('任务列表标出 采集 / 投递 / 采集+投递', r.n === 3 && r.badges.join(',') === '采集,投递,采集+投递', r);
+  ck('采集任务的说说明写「未投递」，投递任务写已投数量',
+    r.subs[0].includes('采集 30') && r.subs[0].includes('未投递') && r.subs[1].includes('已投 1'), r.subs);
+
+  // 19) 任务详情：点「已投成功」里的一行 → 看公司 / 开场白 / 舆情
+  r = await js(`await openTask('t-apply'); await new Promise(x=>setTimeout(x,400));
+    const row = document.querySelector('#rvBody tr.jrow[data-id]');
+    return { meta: document.querySelector('#rvBody .rvmeta')?.textContent,
+      hasRow: !!row, rows: document.querySelectorAll('#rvBody tr.jrow').length,
+      hint: [...document.querySelectorAll('#rvBody .rvmeta')].map(x => x.textContent).join('|') };`);
+  ck('详情标出任务类型 + 提示可点开', r.hasRow && r.rows === 1 && /类型 投递/.test(r.hint) && r.hint.includes('点任意一行'), r);
+  r = await js(`document.querySelector('#rvBody tr.jrow[data-id]').click(); await new Promise(x=>setTimeout(x,400));
+    const box = $('jmBody');
+    return { open: !$('jobModal').classList.contains('hide'), title: $('jmTitle').textContent,
+      state: $('jmState').textContent, greet: box.querySelector('.mgreet')?.textContent,
+      rep: box.textContent.includes('小红书'), evalv: box.textContent.includes('推荐'),
+      jd: !!box.querySelector('.mjd'), links: [...box.querySelectorAll('a.replink')].map(a => a.getAttribute('href')).join(' ') };`);
+  ck('点行弹出岗位快照（公司 / 实发开场白 / 评估 / 舆情 / JD）',
+    r.open && r.title.includes('FDE') && r.state === '已投递' && /改过/.test(r.greet || '')
+      && r.rep && r.evalv && r.jd, r);
+  ck('弹窗里带 BOSS 岗位原始链接', /job_detail\/j1\.html/.test(r.links || ''), r.links);
+  r = await js(`$('jmClose').click(); await new Promise(x=>setTimeout(x,120));
+    return { hidden: $('jobModal').classList.contains('hide') };`);
+  ck('关闭弹窗', r.hidden, r);
+  r = await js(`switchTab('pool'); await new Promise(x=>setTimeout(x,300)); return { pane: !$('panePool').classList.contains('hide') };`);
+  ck('回到岗位池页签', r.pane, r);
+
   // 9) 空池态
   r = await js(`window.__setJobs([]); await poolRefresh(false); await new Promise(x=>setTimeout(x,150));
     return { empty: !$('poolEmpty').classList.contains('hide'), txt: $('poolEmpty').textContent.trim().slice(0, 20) };`);
