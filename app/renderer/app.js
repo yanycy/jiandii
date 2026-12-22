@@ -2156,7 +2156,39 @@ const P = {
   filter: { query: '', city: '', onlyJd: false, showApplied: false },
   curId: '',
   loading: false,
+  sel: new Set(),        // 勾选的岗位 id（用于批量评估 / 生成开场白 / 投递）
+  busy: false,           // 评估 / 生成中，防重复点击
+  greetLimit: 180,       // 开场白字数上限（来自智能体配置 greetChars）
 };
+
+const VERDICT_CLS = { '推荐': 'good', '可投': 'ok', '慎投': 'warn', '不建议': 'bad' };
+function evalBadgeHtml(ev) {
+  if (!ev || !ev.verdict) return '';
+  const c = VERDICT_CLS[ev.verdict] || 'ok';
+  return `<span class="pverdict ${c}">${escHtml(ev.verdict)}</span>`;
+}
+function fmtTime(t) {
+  try {
+    const d = new Date(t);
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  } catch { return ''; }
+}
+
+function syncSelUI() {
+  const n = P.sel.size;
+  const ev = $('poolEvalBtn'), gr = $('poolGreetBtn');
+  if (ev) { ev.textContent = n ? `AI 评估 (${n})` : 'AI 评估'; ev.disabled = P.busy || !n; }
+  if (gr) { gr.textContent = n ? `生成开场白 (${n})` : '生成开场白'; gr.disabled = P.busy || !n; }
+  const all = $('poolSelAll');
+  if (all) {
+    const ids = P.jobs.filter(j => j.status !== 'applied').map(j => j.id);
+    const on = ids.filter(id => P.sel.has(id)).length;
+    all.checked = ids.length > 0 && on === ids.length;
+    all.indeterminate = on > 0 && on < ids.length;
+    all.disabled = !ids.length || P.busy;
+  }
+}
 
 function switchTab(t) {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === t));
@@ -2183,6 +2215,8 @@ async function poolRefresh(showToast) {
     P.jobs = (r && r.jobs) || [];
     P.batches = (r && r.batches) || [];
     P.stats = (r && r.stats) || {};
+    // 勾选只保留仍在当前列表里的岗位（切筛选/已投递隐藏时自动去掉）
+    { const vis = new Set(P.jobs.map(j => j.id)); for (const id of [...P.sel]) if (!vis.has(id)) P.sel.delete(id); }
     renderPool();
     // 详情面板开着的话：岗位被筛掉就收起，否则刷新内容
     if (P.curId) {
@@ -2218,6 +2252,7 @@ function renderPool() {
     empty.querySelector('p').textContent = hasAny
       ? '换个搜索词或城市，或者勾上「显示已投递」看看。'
       : '在左侧选好城市和关键词，点「开始采集」——只采集不投递，采到的岗位（带 JD）会出现在这里，点一行可以看 JD。';
+    syncSelUI();
     return;
   }
   empty.classList.add('hide');
@@ -2231,14 +2266,18 @@ function renderPool() {
     else if (status === 'expired') stTag = '<span class="pstat expired">失效</span>';
     else if (status === 'failed') stTag = '<span class="pstat failed">失败</span>';
     const sub = [j.co || '公司未显示', j.sal, j.city, j.kw ? `来自「${j.kw}」` : ''].filter(Boolean).join(' · ');
+    const checked = P.sel.has(j.id);
+    const cb = `<label class="prow-cbwrap" title="勾选（用于批量评估 / 生成开场白）"><input type="checkbox" class="prow-cb" data-id="${escHtml(j.id)}"${checked ? ' checked' : ''}${status === 'applied' ? ' disabled' : ''}></label>`;
     return `<div class="prow${status === 'applied' ? ' applied' : ''}${P.curId === j.id ? ' on' : ''}" data-id="${escHtml(j.id)}">
+      ${cb}
       <div class="prow-main">
         <div class="prow-t"><b>${escHtml(j.title || '（无标题）')}</b>${j.isIntern ? '<span class="ptag intern">实习</span>' : ''}</div>
         <div class="prow-s">${escHtml(sub)}</div>
       </div>
-      <div class="prow-r">${jdTag}${stTag}</div>
+      <div class="prow-r">${evalBadgeHtml(j.eval)}${jdTag}${stTag}</div>
     </div>`;
   }).join('');
+  syncSelUI();
 }
 
 function openPoolJob(id) {
@@ -2253,6 +2292,133 @@ function openPoolJob(id) {
   $('pdJd').textContent = jd || '（这个岗位没抓到 JD —— 采集时可能被登录墙/验证码拦了，或岗位页没有正文）';
   $('pdJd').classList.toggle('empty', !jd);
   document.querySelectorAll('#poolList .prow').forEach(el => el.classList.toggle('on', el.dataset.id === id));
+  renderPdEval(j);
+  renderPdGreet(j);
+}
+
+function renderPdEval(j) {
+  const box = $('pdEvalBox'), hint = $('pdEvalHint'), btn = $('pdEvalBtn');
+  if (!box) return;
+  const ev = j && j.eval;
+  if (!ev || !ev.verdict) {
+    box.innerHTML = '<span class="pdempty">点「评估」：按 JD 分析 + 简历匹配给一段简短建议（不打分）</span>';
+    hint.textContent = '';
+    btn.textContent = '评估';
+    btn.disabled = !(j && j.jd && String(j.jd).length >= 60);
+    return;
+  }
+  const pts = (ev.points || []).map(x => `<li>${escHtml(x)}</li>`).join('');
+  const rk = (ev.risks || []).filter(Boolean).map(x => `<li>${escHtml(x)}</li>`).join('');
+  box.innerHTML = `<div class="pdevhead">${evalBadgeHtml(ev)}<span class="pdtime">${ev.model ? escHtml(ev.model) + ' · ' : ''}${fmtTime(ev.at)}</span></div>`
+    + (pts ? `<ul class="pdpts">${pts}</ul>` : '')
+    + (rk ? `<div class="pdrisks"><b>风险 / 缺项</b><ul>${rk}</ul></div>` : '')
+    + (ev.advice ? `<div class="pdadvice">建议：${escHtml(ev.advice)}</div>` : '');
+  hint.textContent = '';
+  btn.textContent = '重新评估';
+  btn.disabled = false;
+}
+
+function updateGreetLen() {
+  const n = $('pdGreetText').value.trim().length;
+  $('pdGreetLen').textContent = n ? `${n} 字 / 上限 ${P.greetLimit}` : '';
+  $('pdGreetSaveBtn').disabled = !n;
+}
+
+function renderPdGreet(j) {
+  const ta = $('pdGreetText');
+  if (!ta) return;
+  const g = j && j.greeting;
+  ta.value = (g && g.text) || '';
+  $('pdGreetState').textContent = g ? (g.edited ? '已保存 · 已编辑' : '已生成 · 未改') : '';
+  $('pdGreetGenBtn').textContent = g ? '重新生成' : '生成开场白';
+  updateGreetLen();
+}
+
+async function runEval(ids) {
+  if (P.busy) return;
+  const list = (ids || []).filter(Boolean);
+  if (!list.length) { toast('先勾选岗位'); return; }
+  P.busy = true; syncSelUI();
+  const btn = $('poolEvalBtn');
+  const pdBtn = $('pdEvalBtn');
+  if (pdBtn) pdBtn.disabled = true;
+  let done = 0, fail = 0, firstErr = '';
+  for (let i = 0; i < list.length; i++) {
+    const id = list[i];
+    btn.textContent = `评估中 ${i + 1}/${list.length}…`;
+    try {
+      const r = await bridge.poolEval([id]);
+      if (r && r.ok) { done++; }
+      else {
+        fail++;
+        firstErr = firstErr || (r && r.msg) || '评估失败';
+        if (r && r.msg && /API Key|知识库/.test(r.msg)) { await poolRefresh(false); break; }
+      }
+      await poolRefresh(false);
+    } catch (e) { fail++; firstErr = firstErr || (e.message || String(e)); }
+  }
+  P.busy = false;
+  syncSelUI();
+  if (P.curId) { const j = P.jobs.find(x => x.id === P.curId); if (j) renderPdEval(j); }
+  if (fail) toast(`评估完成 ${done} 个，失败 ${fail} 个` + (firstErr ? `（${firstErr}）` : ''));
+  else toast(`评估完成 ${done} 个`);
+}
+
+async function runGreet(id, opts) {
+  if (!id) return { ok: false };
+  const batch = !!(opts && opts.batch);
+  const gbtn = $('pdGreetGenBtn');
+  if (!batch && gbtn && P.curId === id) { gbtn.disabled = true; gbtn.textContent = '生成中…'; }
+  let out = { ok: false };
+  try {
+    const r = await bridge.poolGreet(id);
+    if (r && r.ok) {
+      out = { ok: true };
+      await poolRefresh(false);
+      if (!batch) toast('开场白已生成，可修改后点保存');
+    } else {
+      const msg = (r && r.msg) || '生成失败';
+      if (batch) toast(`「${(P.jobs.find(x => x.id === id) || {}).title || id}」生成失败：${msg.slice(0, 30)}`);
+      else toast(msg);
+      out = { ok: false, msg };
+    }
+  } catch (e) {
+    const msg = e.message || String(e);
+    if (!batch) toast('生成失败：' + msg);
+    out = { ok: false, msg };
+  } finally {
+    if (!batch && gbtn && P.curId === id) {
+      const j = P.jobs.find(x => x.id === id);
+      if (j) renderPdGreet(j);
+      gbtn.disabled = false;
+    }
+  }
+  return out;
+}
+
+async function runGreetBatch() {
+  if (P.busy) return;
+  const ids = [...P.sel];
+  if (!ids.length) { toast('先勾选岗位'); return; }
+  P.busy = true; syncSelUI();
+  const btn = $('poolGreetBtn');
+  let ok = 0, fail = 0;
+  for (let i = 0; i < ids.length; i++) {
+    btn.textContent = `生成开场白 ${i + 1}/${ids.length}…`;
+    const r = await runGreet(ids[i], { batch: true });
+    if (r && r.ok) ok++; else fail++;
+  }
+  P.busy = false; syncSelUI();
+  toast(fail ? `开场白：成功 ${ok}，失败 ${fail}` : `已生成 ${ok} 条开场白`);
+}
+
+async function saveGreetingNow() {
+  if (!P.curId) return;
+  const text = $('pdGreetText').value.trim();
+  if (!text) { toast('话术不能为空'); return; }
+  const r = await bridge.poolGreetSave(P.curId, text);
+  if (r && r.ok) { toast('已保存，投递时用这一版'); await poolRefresh(false); }
+  else toast((r && r.msg) || '保存失败');
 }
 
 function collectFormCheck() {
@@ -2320,15 +2486,53 @@ function initPoolUI() {
   $('poolOnlyJd').addEventListener('change', () => { P.filter.onlyJd = $('poolOnlyJd').checked; poolRefresh(false); });
   $('poolShowApplied').addEventListener('change', () => { P.filter.showApplied = $('poolShowApplied').checked; poolRefresh(false); });
   $('poolRefresh').addEventListener('click', () => poolRefresh(true));
+
+  // 勾选：行内 checkbox 用事件委托；点勾选框不触发「打开详情」
+  $('poolList').addEventListener('change', e => {
+    const cb = e.target && e.target.closest ? e.target.closest('.prow-cb') : null;
+    if (!cb) return;
+    if (cb.checked) P.sel.add(cb.dataset.id); else P.sel.delete(cb.dataset.id);
+    syncSelUI();
+  });
   $('poolList').addEventListener('click', e => {
-    const row = e.target.closest('.prow');
+    if (e.target && e.target.closest && e.target.closest('.prow-cbwrap')) return;
+    const row = e.target && e.target.closest ? e.target.closest('.prow') : null;
     if (row && row.dataset.id) openPoolJob(row.dataset.id);
   });
+  $('poolSelAll').addEventListener('change', () => {
+    const on = $('poolSelAll').checked;
+    const ids = P.jobs.filter(j => j.status !== 'applied').map(j => j.id);
+    if (on) ids.forEach(id => P.sel.add(id)); else ids.forEach(id => P.sel.delete(id));
+    document.querySelectorAll('#poolList .prow-cb').forEach(cb => {
+      if (!cb.disabled) cb.checked = P.sel.has(cb.dataset.id);
+    });
+    syncSelUI();
+  });
+
+  $('poolEvalBtn').addEventListener('click', () => runEval([...P.sel]));
+  $('poolGreetBtn').addEventListener('click', () => runGreetBatch());
   $('pdClose').addEventListener('click', () => {
     P.curId = '';
     $('poolDetail').classList.add('hide');
     document.querySelectorAll('#poolList .prow').forEach(el => el.classList.remove('on'));
   });
+  $('pdEvalBtn').addEventListener('click', () => { if (P.curId) runEval([P.curId]); });
+  $('pdGreetGenBtn').addEventListener('click', () => { if (P.curId) runGreet(P.curId); });
+  $('pdGreetSaveBtn').addEventListener('click', () => saveGreetingNow());
+  $('pdGreetText').addEventListener('input', () => {
+    updateGreetLen();
+    const cur = P.jobs.find(x => x.id === P.curId);
+    if (cur && cur.greeting) $('pdGreetState').textContent = '有改动，记得保存';
+    else if ($('pdGreetText').value.trim()) $('pdGreetState').textContent = '有改动，记得保存';
+  });
+
+  // 开场白字数上限跟着智能体设置走（缺省 180）
+  try {
+    bridge.agentState().then(s => {
+      if (s && Number(s.greetChars) > 0) { P.greetLimit = Math.max(60, Math.min(Number(s.greetChars), 180)); updateGreetLen(); }
+    }).catch(() => {});
+  } catch {}
+
   poolRefresh(false);
 }
 initPoolUI();

@@ -47,6 +47,9 @@ contextBridge.exposeInMainWorld('api', {
   // 岗位池（精准投递）
   poolList: f => ipcRenderer.invoke('pool:list', f || {}),
   poolCollect: opts => ipcRenderer.send('pool:collect', opts),
+  poolEval: ids => ipcRenderer.invoke('pool:eval', ids || []),
+  poolGreet: id => ipcRenderer.invoke('pool:greet', id),
+  poolGreetSave: (id, text) => ipcRenderer.invoke('pool:greetSave', id, text),
 
   // 版本更新
   checkUpdate: () => ipcRenderer.invoke('update:check'),  downloadUpdate: v => ipcRenderer.invoke('update:download', v),

@@ -268,6 +268,27 @@ ipcMain.handle('pool:list', (e, filter) => {
   catch (err) { return { ok: false, msg: err.message, jobs: [], batches: [], stats: {} }; }
 });
 
+ipcMain.handle('pool:eval', async (e, ids) => {
+  try {
+    const st = core.agentApi.state();
+    if (!st || !st.hasKey) return { ok: false, msg: '还没填 DeepSeek API Key（在「智能体 → 值守与设置」里填）', done: 0, fail: 0 };
+    return await core.poolApi.eval(ids, (ev, i, n) => emit('pool:event', { kind: 'eval', ...ev, i, n }));
+  } catch (err) { return { ok: false, msg: (err && err.message) || String(err), done: 0, fail: 0 }; }
+});
+
+ipcMain.handle('pool:greet', async (e, id) => {
+  try {
+    const st = core.agentApi.state();
+    if (!st || !st.hasKey) return { ok: false, msg: '还没填 DeepSeek API Key（在「智能体 → 值守与设置」里填）' };
+    return await core.poolApi.greet(id);
+  } catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
+});
+
+ipcMain.handle('pool:greetSave', (e, id, text) => {
+  try { return core.poolApi.greetSave(id, text); }
+  catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
+});
+
 ipcMain.on('pool:collect', async (evt, opts) => {
   if (running) { emit('pool:error', '任务正在运行中'); return; }
   opts = opts || {};

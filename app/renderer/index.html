@@ -256,6 +256,9 @@
         <select class="pselect" id="poolCity"><option value="">全部城市</option></select>
         <label class="pchk" title="只看抓到了 JD 的岗位"><input type="checkbox" id="poolOnlyJd"> 只看有 JD</label>
         <label class="pchk" title="默认隐藏已投递的岗位，勾上后显示（置灰不可选）"><input type="checkbox" id="poolShowApplied"> 显示已投递</label>
+        <label class="pchk" title="全选当前列表里未投递的岗位"><input type="checkbox" id="poolSelAll"> 全选</label>
+        <button class="ghost sm" id="poolEvalBtn" disabled title="对勾选的岗位逐个做 AI 评估（JD 分析 × 简历匹配，不打分）">AI 评估</button>
+        <button class="ghost sm" id="poolGreetBtn" disabled title="给勾选的岗位各生成一条开场白（可在详情里改）">生成开场白</button>
         <span class="pcount" id="poolCount"></span>
         <span class="pgrow"></span>
         <button class="ghost sm" id="poolRefresh" title="重新读岗位池">刷新</button>
@@ -272,7 +275,20 @@
             <h5>岗位 JD <span class="hint" id="pdJdLen"></span></h5>
             <div class="pdjd" id="pdJd"></div>
           </div>
-          <div id="pdExtra"></div>
+          <div class="pdsec" id="pdEvalSec">
+            <h5>AI 评估 <span class="hint" id="pdEvalHint"></span><button class="link sm right" id="pdEvalBtn">评估</button></h5>
+            <div class="pdcard" id="pdEvalBox"><span class="pdempty">点「评估」：按 JD 分析 + 简历匹配给一段简短建议（不打分）</span></div>
+          </div>
+          <div class="pdsec" id="pdGreetSec">
+            <h5>开场白 <span class="hint" id="pdGreetState"></span></h5>
+            <textarea class="pgreet" id="pdGreetText" rows="4" spellcheck="false" placeholder="点「生成开场白」按岗位 JD + 知识库写一句；可以改，保存后投递时用你改过的版本"></textarea>
+            <div class="pgreetbar">
+              <span class="hint" id="pdGreetLen"></span>
+              <span class="pgrow"></span>
+              <button class="ghost sm" id="pdGreetGenBtn">生成开场白</button>
+              <button class="primary sm" id="pdGreetSaveBtn" disabled>保存</button>
+            </div>
+          </div>
         </div>
       </div>
       <div class="poolempty hide" id="poolEmpty">

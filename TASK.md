@@ -33,10 +33,10 @@
 
 ## 阶段 3 · 评估能力 `lib/agent.mjs`（2h）
 
-- [ ] T3.1 常量 `EVAL_SKILL`（两 skill 精简口径：JD 拆解四类 + 简历证据规则；**写明不输出分数/总分/规划基准**）
-- [ ] T3.2 `evalJob(job)`：组装 prompt（档案 + 简历原文 + JD）→ `llmChat` JSON 模式 → 解析 `{verdict, points, risks, advice}`；≤160 字；`noThink`；失败重试 1 次 + 容错抽 JSON
-- [ ] T3.3 `evalJobs(ids, onProgress)`：顺序/并发 ≤3，逐条回写池
-- [ ] T3.4 测试 `tools/eval-selftest.mjs`：拿 3 条真实池 JD 跑，校验 JSON 结构、无分数、耗时 1-2s/条
+- [x] T3.1 常量 `EVAL_SKILL`（两 skill 精简口径：JD 拆解四类 + 简历证据规则；**写明不输出分数/总分/规划基准**）
+- [x] T3.2 `evalJob(job)`：组装 prompt（档案 + 简历原文 + JD）→ `llmChat` JSON 模式 → 解析 `{verdict, points, risks, advice}`；≤160 字；`noThink`；失败重试 1 次 + 容错抽 JSON
+- [x] T3.3 `evalJobs(ids, onProgress)`：顺序/并发 ≤3，逐条回写池
+- [x] T3.4 测试 `tools/eval-selftest.mjs`：拿 3 条真实池 JD 跑，校验 JSON 结构、无分数、耗时 1-2s/条
 
 ## 阶段 4 · 舆情能力（4h）
 
@@ -52,9 +52,9 @@
 
 ## 阶段 5 · 开场白落库（1.5h）
 
-- [ ] T5.1 `composeGreeting` 入池：`generateGreetingForJob(id)` 读取池内 JD → 生成 → 写入 `job.greeting`
-- [ ] T5.2 `saveGreeting(id, text)`：长度上限校验 + 标记 `edited`
-- [ ] T5.3 批量 `generateGreetings(ids, onProgress)`
+- [x] T5.1 `composeGreeting` 入池：`generateGreetingForJob(id)` 读取池内 JD → 生成 → 写入 `job.greeting`
+- [x] T5.2 `saveGreeting(id, text)`：长度上限校验 + 标记 `edited`
+- [x] T5.3 批量 `generateGreetings(ids, onProgress)`
 
 ## 阶段 6 · 投递 `applySelected`（3h）
 

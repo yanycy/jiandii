@@ -3589,4 +3589,56 @@ export const poolApi = {
   patch: (id, p) => Pool.patchJob(id, p),
   setStatus: (id, st, extra) => Pool.setStatus(id, st, extra),
   remove: ids => Pool.removeJobs(ids),
+
+  /** AI 评估：逐个用 deepseek-v4-flash 按两个 skill 简短评估，结果写回池 */
+  eval: async (ids, onProgress) => {
+    const list = (Array.isArray(ids) ? ids : []).map(String).filter(Boolean);
+    const out = { ok: true, done: 0, fail: 0, results: [] };
+    for (let i = 0; i < list.length; i++) {
+      const id = list[i];
+      const job = Pool.getJob(id);
+      let ev;
+      if (!job) {
+        out.fail++;
+        ev = { id, ok: false, msg: '岗位不在池里' };
+      } else {
+        let r;
+        try { r = await Agt.evalJob(job); } catch (e) { r = { ok: false, msg: e.message }; }
+        if (r && r.ok && r.data) {
+          const saved = { ...r.data, at: Date.now(), model: r.model || '' };
+          Pool.saveEval(id, saved);
+          out.done++;
+          ev = { id, ok: true, eval: saved };
+        } else {
+          out.fail++;
+          ev = { id, ok: false, msg: (r && r.msg) || '评估失败' };
+        }
+      }
+      out.results.push(ev);
+      if (typeof onProgress === 'function') { try { onProgress(ev, i + 1, list.length); } catch {} }
+    }
+    return out;
+  },
+
+  /** 生成开场白并存入池（不发送） */
+  greet: async id => {
+    const job = Pool.getJob(id);
+    if (!job) return { ok: false, msg: '岗位不在池里' };
+    let r;
+    try { r = await Agt.greetForJob(job); } catch (e) { r = { ok: false, msg: e.message }; }
+    if (r && r.ok && r.text) {
+      Pool.saveGreeting(id, r.text, false);
+      return { ok: true, text: r.text };
+    }
+    return { ok: false, msg: (r && r.msg) || '生成失败' };
+  },
+
+  /** 保存用户编辑后的开场白（投递时优先用这一版） */
+  greetSave: (id, text) => {
+    const t = String(text == null ? '' : text).trim();
+    if (!t) return { ok: false, msg: '话术不能为空' };
+    if (t.length > 500) return { ok: false, msg: '太长了（最多 500 字）' };
+    const j = Pool.saveGreeting(id, t, true);
+    return j ? { ok: true, text: t, at: j.greeting && j.greeting.at } : { ok: false, msg: '岗位不在池里' };
+  },
 };

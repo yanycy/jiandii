@@ -42,9 +42,35 @@ const base = {
   saveCfg: async c => { calls.cfg.push(JSON.parse(JSON.stringify(c))); return { ok: true }; },
   poolList: async f => filterJobs(f),
   poolCollect: opts => { calls.collect.push(JSON.parse(JSON.stringify(opts))); },
+  poolEval: async ids => {
+    calls.eval = calls.eval || []; calls.eval.push((ids || []).slice());
+    let done = 0;
+    for (const id of (ids || [])) {
+      const j = JOBS.find(x => x.id === id); if (!j) continue;
+      j.eval = {
+        verdict: id === 'j1' ? '推荐' : '可投',
+        points: ['做过 Vue3 + TS 完整项目（双端交付）', '实习 7 个月，可即时到岗'],
+        risks: id === 'j1' ? [] : ['简历未提及管理后台组件库经验'],
+        advice: '可以投，重点讲双端交付', at: Date.now(), model: 'deepseek-v4-flash',
+      };
+      done++;
+    }
+    return { ok: true, done, fail: 0, results: [] };
+  },
+  poolGreet: async id => {
+    const j = JOBS.find(x => x.id === id); if (!j) return { ok: false, msg: '岗位不在池里' };
+    const t = '2027 届计算机专业，实习 7 个月。看到 JD 里写现场部署与客户对接，我在牛码跟过三个客户项目，从需求到上线都是我对接。可即时到岗，方便的话想和您聊两句。';
+    j.greeting = { text: t, edited: false, at: Date.now() };
+    return { ok: true, text: t };
+  },
+  poolGreetSave: async (id, text) => {
+    const j = JOBS.find(x => x.id === id); if (!j) return { ok: false, msg: '岗位不在池里' };
+    j.greeting = { text: String(text || '').trim(), edited: true, at: Date.now() };
+    return { ok: true, text: j.greeting.text };
+  },
   start: () => {},
   stop: () => {},
-  agentState: async () => ({ hasKey: false, greetAi: false, greetChars: 110 }),
+  agentState: async () => ({ hasKey: true, greetAi: true, greetChars: 180 }),
   agentKb: async () => ({}),
 };
 window.api = new Proxy(base, { get: (t, k) => (k in t ? t[k] : async () => ({})) });
