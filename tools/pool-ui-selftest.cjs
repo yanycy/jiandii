@@ -160,10 +160,15 @@ app.whenReady().then(async () => {
   ck('取消后按钮恢复可用', r.back.btn === '直接投递' && r.back.dis === false, r.back);
   ck('已投递岗位：按钮变「已投递」且不可点', r.applied.btn === '已投递' && r.applied.dis === true, r.applied);
 
-  // 16) 补全信息按钮：按「缺公司名 / JD 的岗位数」出数字
+  // 16) 「补全信息」入口已去掉；页面不再挂原生 title 悬停小字
   r = await js(`switchTab('pool'); await new Promise(x=>setTimeout(x,300));
-    return { label: $('poolFillBtn').textContent, dis: $('poolFillBtn').disabled };`);
-  ck('补全信息按钮显示缺字段数量（j3 缺 JD）', r.label === '补全信息 (1)' && r.dis === false, r);
+    return { hasFill: !!$('poolFillBtn'),
+      tPoolbar: document.querySelectorAll('#panePool .poolbar [title]').length,
+      tDetail: document.querySelectorAll('#poolDetail [title]').length,
+      tSide: document.querySelectorAll('.side [title]').length,
+      tModal: document.querySelectorAll('#jobModal [title]').length };`);
+  ck('「补全信息」按钮已去掉', r.hasFill === false, r);
+  ck('岗位池 / 详情 / 侧栏不再有 title 悬停小字', r.tPoolbar + r.tDetail + r.tSide + r.tModal === 0, r);
 
   // 17) 左侧设置栏整栏收起（不是每块卡片收起）
   r = await js(`const shell = document.querySelector('.shell');
@@ -204,7 +209,7 @@ app.whenReady().then(async () => {
     return { meta: document.querySelector('#rvBody .rvmeta')?.textContent,
       hasRow: !!row, rows: document.querySelectorAll('#rvBody tr.jrow').length,
       hint: [...document.querySelectorAll('#rvBody .rvmeta')].map(x => x.textContent).join('|') };`);
-  ck('详情标出任务类型 + 提示可点开', r.hasRow && r.rows === 1 && /类型 投递/.test(r.hint) && r.hint.includes('点任意一行'), r);
+  ck('详情标出任务类型（投递）且已投行可点', r.hasRow && r.rows === 1 && /类型 投递/.test(r.hint), r);
   r = await js(`document.querySelector('#rvBody tr.jrow[data-id]').click(); await new Promise(x=>setTimeout(x,400));
     const box = $('jmBody');
     return { open: !$('jobModal').classList.contains('hide'), title: $('jmTitle').textContent,

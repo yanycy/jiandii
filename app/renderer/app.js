@@ -172,7 +172,7 @@ function renderCityList(kw) {
       wrap.innerHTML =
         '<div class="cgroup">常用城市</div><div class="cchips">' +
         favs.map(n =>
-          `<div class="cc"><button data-c="${n}"${S.lpCity === n ? ' class="on"' : ''}>${n}</button><i class="del" data-del="${n}" title="从常用中移除">×</i></div>`
+          `<div class="cc"><button data-c="${n}"${S.lpCity === n ? ' class="on"' : ''}>${n}</button><i class="del" data-del="${n}">×</i></div>`
         ).join('') + '</div>' +
         (S.lpCity ? '<button class="gxbackbtn" data-c="">切回全国</button>' : '');
     }
@@ -196,7 +196,7 @@ function renderCityList(kw) {
     wrap.innerHTML =
       `<div class="cgroup">搜索「${esc(q)}」· ${hit.length} 个结果</div>` +
       '<div class="cchips wide">' +
-      hit.map(c => `<button data-c="${esc(c.name)}" title="${esc(c.prov || '')}｜点一下加入本轮，再点移出"${(S.cityQueue || []).includes(c.name) ? ' class="on"' : ''}>${esc(c.name)}</button>`).join('') +
+      hit.map(c => `<button data-c="${esc(c.name)}"${(S.cityQueue || []).includes(c.name) ? ' class="on"' : ''}>${esc(c.name)}</button>`).join('') +
       '</div>';
     wrap.querySelectorAll('button[data-c]').forEach(b => {
       b.onclick = () => { if (!S.running) setCity(b.dataset.c); };
@@ -216,7 +216,7 @@ function renderCityList(kw) {
   wrap.innerHTML =
     '<div class="cgroup">常用城市</div><div class="cchips">' +
     favs.map(c =>
-      `<div class="cc"><button data-c="${esc(c.name)}" title="${esc(c.prov || '')}｜点一下加入本轮，再点移出"${(S.cityQueue || []).includes(c.name) ? ' class="on"' : ''}>${esc(c.name)}</button><i class="del" data-del="${esc(c.name)}" title="从常用中移除">×</i></div>`
+      `<div class="cc"><button data-c="${esc(c.name)}"${(S.cityQueue || []).includes(c.name) ? ' class="on"' : ''}>${esc(c.name)}</button><i class="del" data-del="${esc(c.name)}">×</i></div>`
     ).join('') + '</div>';
 
   wrap.querySelectorAll('button[data-c]').forEach(b => {
@@ -323,12 +323,11 @@ const grip = $('logGrip');
 function hintLog() {
   const el = $('logHint');
   if (!el) return;
-  el.textContent = logN ? `共 ${logN} 行` : '拖动上沿可调高度';
+  el.textContent = logN ? `共 ${logN} 行` : '';
 }
 
 function logEmpty() {
-  box.innerHTML = '<div class="empty"><div class="etitle">准备就绪</div>'
-    + '<div class="esub">选好城市，点「开始投递」（Ctrl + Enter），日志会实时滚动在这里</div></div>';
+  box.innerHTML = '<div class="empty"><div class="etitle">准备就绪</div></div>';
 }
 
 // 上限：给上方工作区至少留 ~150px，同时不超过窗口 72%
@@ -753,7 +752,7 @@ function renderTasks(list) {
     <div class="rep${hot ? ' hot' : ''}" data-id="${esc(t.id)}">
       <div class="ic">${esc((t.platformName || t.platform || '?').slice(0, 1))}</div>
       <div class="m">
-        <div class="n"><span class="rtag mode ${md.cls}" title="${esc(md.tip)}">${md.label}</span>${esc(taskTitle(t))}${t.resumedBy ? '<span class="rtag">已续投</span>' : ''}</div>
+        <div class="n"><span class="rtag mode ${md.cls}">${md.label}</span>${esc(taskTitle(t))}${t.resumedBy ? '<span class="rtag">已续投</span>' : ''}</div>
         <div class="d">${esc(taskSubline(t))}</div>
       </div>
       ${statusPill(t.status)}
@@ -900,7 +899,6 @@ function buildTaskHtml(t) {
 
   if ((t.sentItems || []).length) {
     h.push(`<div class="rvh">已投成功 ${t.sentItems.length}</div>`);
-    h.push('<div class="rvmeta"><span>点任意一行：看这家公司的信息、实际发出的开场白、公司舆情</span></div>');
     h.push('<div class="rvtw"><table class="rvtable"><thead><tr><th>#</th><th>公司</th><th>岗位</th><th>薪资</th></tr></thead><tbody>');
     t.sentItems.forEach((x, i) => h.push(
       `<tr class="jrow" data-id="${esc(x.id || '')}" data-title="${esc(x.title || '')}" data-co="${esc(x.co || '')}" data-sal="${esc(x.sal || '')}">`
@@ -1841,7 +1839,7 @@ function aiBind() {
       const av = c.avatar
         ? `<img src="${escAttr(c.avatar)}" alt="" referrerpolicy="no-referrer">`
         : `<span class="bn">${nm.slice(0, 1)}</span>`;
-      return `<label class="aibatchitem${on ? ' on' : ''}" title="${escAttr(c.preview || c.name)}">`
+      return `<label class="aibatchitem${on ? ' on' : ''}">`
         + `<input type="checkbox" data-i="${i}" ${on ? 'checked' : ''}>`
         + `${av}<span class="bn">${nm}</span></label>`;
     }).join('');
@@ -2229,9 +2227,9 @@ function repBadgeHtml(rep) {
   if (!rep || !rep.verdict) return '';
   if (rep.verdict === 'negative') {
     const n = (rep.items || []).length;
-    return `<span class="prep neg" title="近 2 年检索到 ${n} 条公开负面，点开看详情">负面 ${n}</span>`;
+    return `<span class="prep neg">负面 ${n}</span>`;
   }
-  if (rep.verdict === 'none' && !rep.noName) return '<span class="prep none" title="未检索到公开负面（信息有限，不代表没有问题）">未查到</span>';
+  if (rep.verdict === 'none' && !rep.noName) return '<span class="prep none">未查到</span>';
   return '';
 }
 function fmtTime(t) {
@@ -2313,14 +2311,6 @@ function renderPool() {
   $('poolCount').textContent = st.total
     ? `当前显示 ${P.jobs.length} 个 · 池内共 ${st.total}（未投 ${st.new || 0} · 已投递 ${st.applied || 0}）`
     : '';
-  const fb = $('poolFillBtn');
-  if (fb && !FILLING) {
-    const miss = P.jobs.filter(j => !j.co || j.co === '公司未显示' || !j.jd).length;
-    fb.textContent = miss ? `补全信息 (${miss})` : '补全信息';
-    fb.title = miss
-      ? `把当前列表里这 ${miss} 个缺公司名 / JD 的岗位逐条打开详情页补全（后台标签，不影响你正在看的页）`
-      : '池里这几个岗位的公司名和 JD 都齐了';
-  }
 
   const list = $('poolList');
   const empty = $('poolEmpty');
@@ -2330,9 +2320,7 @@ function renderPool() {
     empty.classList.remove('hide');
     const hasAny = (st.total || 0) > 0;
     empty.querySelector('b').textContent = hasAny ? '没有符合筛选条件的岗位' : '岗位池还是空的';
-    empty.querySelector('p').textContent = hasAny
-      ? '换个搜索词或城市，或者勾上「显示已投递」看看。'
-      : '在左侧选好城市和关键词，点「开始采集」——只采集不投递，采到的岗位（带 JD）会出现在这里，点一行可以看 JD。';
+    empty.querySelector('p').textContent = hasAny ? '换个筛选条件试试' : '去左侧点「开始采集」';
     syncSelUI();
     return;
   }
@@ -2348,7 +2336,7 @@ function renderPool() {
     else if (status === 'failed') stTag = '<span class="pstat failed">失败</span>';
     const sub = [j.co || '公司未显示', j.sal, j.city, j.kw ? `来自「${j.kw}」` : ''].filter(Boolean).join(' · ');
     const checked = P.sel.has(j.id);
-    const cb = `<label class="prow-cbwrap" title="勾选（用于批量评估 / 生成开场白）"><input type="checkbox" class="prow-cb" data-id="${escHtml(j.id)}"${checked ? ' checked' : ''}${status === 'applied' ? ' disabled' : ''}></label>`;
+    const cb = `<label class="prow-cbwrap"><input type="checkbox" class="prow-cb" data-id="${escHtml(j.id)}"${checked ? ' checked' : ''}${status === 'applied' ? ' disabled' : ''}></label>`;
     return `<div class="prow${status === 'applied' ? ' applied' : ''}${P.curId === j.id ? ' on' : ''}" data-id="${escHtml(j.id)}">
       ${cb}
       <div class="prow-main">
@@ -2387,7 +2375,7 @@ function renderPdRep(j) {
   const noCo = !co || /^(公司未显示|未知|—|-)$/.test(co);
   if (btn) btn.style.display = noCo ? 'none' : '';
   if (!r || !r.verdict) {
-    box.innerHTML = `<span class="pdempty">${noCo ? '这个岗位没有公司名，无法核查舆情' : '点「查该公司舆情」：只查近 2 年公开负面（博查搜索 + 模型判读，只给线索，请点开原文核对）'}</span>`;
+    box.innerHTML = `<span class="pdempty">${noCo ? '无公司名，无法核查' : '未核查'}</span>`;
     if (hint) hint.textContent = '';
     if (btn) btn.textContent = '查该公司舆情';
     return;
@@ -2498,7 +2486,7 @@ function renderPdEval(j) {
   if (!box) return;
   const ev = j && j.eval;
   if (!ev || !ev.verdict) {
-    box.innerHTML = '<span class="pdempty">点「评估」：按 JD 分析 + 简历匹配给一段简短建议（不打分）</span>';
+    box.innerHTML = '<span class="pdempty">未评估</span>';
     hint.textContent = '';
     btn.textContent = '评估';
     btn.disabled = !(j && j.jd && String(j.jd).length >= 60);
@@ -2534,23 +2522,20 @@ function renderPdGreet(j) {
 function renderPdApply(j) {
   const btn = $('pdApplyBtn');
   if (!btn) return;
-  if (!j) { btn.textContent = '直接投递'; btn.disabled = true; btn.title = '先点开一个岗位'; return; }
+  if (!j) { btn.textContent = '直接投递'; btn.disabled = true; return; }
   const st = j.status || 'new';
   if (st === 'applied') {
     btn.textContent = '已投递';
     btn.disabled = true;
-    btn.title = '这个岗位已经投递过了（勾「显示已投递」能回看）';
     return;
   }
   if (st === 'expired') {
     btn.textContent = '已失效';
     btn.disabled = true;
-    btn.title = '岗位已失效，投递时会被跳过';
     return;
   }
   btn.textContent = st === 'failed' ? '重试投递' : '直接投递';
   btn.disabled = !!S.running || !!P.busy;
-  btn.title = '只投这一个岗位（约 4-6 秒，消耗 1 次沟通额度）；发的就是下面这段开场白，改了没保存会先问你';
 }
 
 async function runEval(ids) {
@@ -2726,9 +2711,6 @@ function renderJobModal(j) {
   $('jmBody').innerHTML = h.join('');
 }
 
-/* ---------------- 补全池里缺的公司名 / JD ---------------- */
-let FILLING = false;
-
 // 从岗位池删除：详情里删单个，工具栏删勾选的一批
 async function runRemove(ids, opts) {
   opts = opts || {};
@@ -2756,25 +2738,6 @@ async function runRemove(ids, opts) {
   } catch (e) { toast('删除失败：' + (e.message || e)); return false; }
 }
 
-async function runFill() {
-  if (FILLING) return;
-  if (S.running) { toast('有任务在跑，先等它结束'); return; }
-  const miss = P.jobs.filter(j => !j.co || j.co === '公司未显示' || !j.jd).length;
-  if (!miss) { toast('当前列表里的岗位公司名和 JD 都齐了'); return; }
-  const okGo = window.confirm(`补全岗位池里缺公司名 / JD 的岗位（当前筛选结果里有 ${miss} 个）？\n\n会逐个打开详情页（后台标签，不影响你正在看的页），每个约 1-2 秒。\n一次最多补 120 个，没补完的再点一次即可。`);
-  if (!okGo) return;
-  const btn = $('poolFillBtn');
-  FILLING = true; btn.disabled = true;
-  try {
-    const r = await bridge.poolFill({ limit: 120 });
-    if (!r || !r.ok) { toast((r && r.msg) || '补全失败'); return; }
-    if (!r.total) { toast(r.msg || '没有需要补的岗位'); return; }
-    toast(`补全完成：${r.fixed || 0}/${r.total} 条已更新` + (r.pending ? `，还有 ${r.pending} 条可以再点一次` : ''));
-    await poolRefresh(false);
-  } catch (e) { toast('补全失败：' + (e.message || e)); }
-  finally { FILLING = false; btn.disabled = false; btn.textContent = '补全信息'; }
-}
-
 /* ---------------- 左侧设置栏：整栏收起（状态记在本地） ---------------- */
 const SIDE_COLLAPSE_KEY = 'jd_side_collapsed';
 function applySideCollapse(on, remember) {
@@ -2783,7 +2746,6 @@ function applySideCollapse(on, remember) {
   if (shell) shell.classList.toggle('side-collapsed', !!on);
   if (btn) {
     btn.textContent = on ? '展开设置 »' : '« 收起侧栏';
-    btn.title = on ? '展开左侧设置栏（城市 / 关键词 / 数量都在里面）' : '收起整个左侧设置栏，岗位池列表会更宽';
     btn.setAttribute('aria-expanded', on ? 'false' : 'true');
   }
   if (remember) { try { localStorage.setItem(SIDE_COLLAPSE_KEY, on ? '1' : '0'); } catch {} }
@@ -2899,10 +2861,6 @@ function initPoolUI() {
       const b = $('poolRepBtn');
       if (b && P.busy) b.textContent = `核查舆情 ${ev.i}/${ev.n}…`;
     }
-    if (ev && ev.kind === 'fill' && ev.n) {
-      const b = $('poolFillBtn');
-      if (b) b.textContent = `补全中 ${ev.i}/${ev.n}…`;
-    }
   });
   $('pdClose').addEventListener('click', () => {
     P.curId = '';
@@ -2919,7 +2877,6 @@ function initPoolUI() {
     if (cur && cur.greeting) $('pdGreetState').textContent = '有改动，记得保存';
     else if ($('pdGreetText').value.trim()) $('pdGreetState').textContent = '有改动，记得保存';
   });
-  $('poolFillBtn').addEventListener('click', () => runFill());
   $('poolRemoveBtn').addEventListener('click', () => runRemove([...P.sel]));
   $('pdDelBtn').addEventListener('click', () => { if (P.curId) runRemove([P.curId], { single: true }); });
   $('jmClose').addEventListener('click', () => closeJobModal());

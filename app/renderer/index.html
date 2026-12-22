@@ -26,12 +26,12 @@
     </svg>
   </div>
   <div class="tname">简递</div>
-  <button class="tver" id="ver" title="检查更新"></button>
+  <button class="tver" id="ver"></button>
   <div class="tspacer"></div>
   <div class="thist" id="histTop">
     <span class="hdot"></span>
   </div>
-  <button class="themebtn" id="btnTheme" title="切换明暗主题">
+  <button class="themebtn" id="btnTheme">
     <svg class="ico-moon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
       <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"></path>
     </svg>
@@ -47,7 +47,7 @@
   <!-- 左侧配置 -->
   <aside class="side" id="sideBar">
 
-    <button class="sidefold" id="sideFoldBtn" type="button" title="收起整个左侧设置栏，岗位池列表会更宽">« 收起侧栏</button>
+    <button class="sidefold" id="sideFoldBtn" type="button">« 收起侧栏</button>
     <div class="sidebody">
 
     <div class="grp">
@@ -83,8 +83,7 @@
         </div>
       </div>
       <div class="citylist" id="cityList"></div>
-      <p class="note hide" id="cityNote"></p>
-    </div>
+      </div>
 
     <div class="grp hide" id="nkOpts">
       <h3>岗位类型</h3>
@@ -93,8 +92,6 @@
         <button data-type="campus">校招</button>
         <button data-type="all">全部</button>
       </div>
-      <p class="note">只有实习能一键投</p>
-
       <h3 class="sub">学历要求</h3>
       <div class="chips" id="eduChips">
         <button data-edu="不限" class="on">不限</button>
@@ -102,13 +99,12 @@
         <button data-edu="本科">本科</button>
         <button data-edu="硕士">硕士</button>
       </div>
-      <h3 class="sub" title="海投模式专用：不过滤＝平台返回什么就投什么；AI 过滤＝用大模型判断岗位是否与关键词同行业，只投相关的。精准投递（岗位池）不受此开关影响">岗位方向过滤（仅海投模式）</h3>
+      <h3 class="sub">岗位方向过滤（仅海投模式）</h3>
       <div class="chips s2 aiChips">
         <button data-ai="0" class="on">不过滤</button>
         <button data-ai="1">AI 过滤</button>
       </div>
-      <p class="note">仅海投模式生效；精准投递采集不过滤，靠「AI 评估」+ 你勾选</p>
-    </div>
+      </div>
 
     <div class="grp hide" id="zhOpts">
       <h3>工作性质</h3>
@@ -126,7 +122,7 @@
         <button data-edu="大专">大专</button>
         <button data-edu="本科">本科</button>
       </div>
-      <h3 class="sub" title="不过滤＝平台返回什么就投什么；AI 过滤＝用大模型判断岗位是否与关键词同行业，只投相关的">岗位方向过滤</h3>
+      <h3 class="sub">岗位方向过滤</h3>
       <div class="chips s2 aiChips">
         <button data-ai="0" class="on">不过滤</button>
         <button data-ai="1">AI 过滤</button>
@@ -134,7 +130,7 @@
     </div>
 
     <div class="grp hide" id="bossOpts">
-      <h3 title="与 BOSS「求职类型」筛选一致；实习岗多在 150~200 元/天">求职类型</h3>
+      <h3>求职类型</h3>
       <div class="chips" id="bossTypeChips">
         <button data-btype="all">不限</button>
         <button data-btype="fulltime">全职</button>
@@ -142,13 +138,12 @@
         <button data-btype="intern" class="on">实习</button>
       </div>
 
-      <h3 class="sub" title="不过滤＝平台返回什么就投什么；AI 过滤＝用大模型判断岗位是否与关键词同行业，只投相关的">岗位方向过滤</h3>
+      <h3 class="sub">岗位方向过滤</h3>
       <div class="chips s2 aiChips">
         <button data-ai="0" class="on">不过滤</button>
         <button data-ai="1">AI 过滤</button>
       </div>
-      <p class="note">仅海投模式生效；精准投递采集不过滤，靠「AI 评估」+ 你勾选</p>
-    </div>
+      </div>
 
     <div class="grp hide" id="lpOpts">
       <h3>工作性质</h3>
@@ -165,8 +160,7 @@
         <button data-edu="大专">大专</button>
         <button data-edu="本科">本科</button>
       </div>
-      <p class="note">只投要求不高于所选学历的岗</p>
-      <h3 class="sub" title="不过滤＝平台返回什么就投什么；AI 过滤＝用大模型判断岗位是否与关键词同行业，只投相关的">岗位方向过滤</h3>
+      <h3 class="sub">岗位方向过滤</h3>
       <div class="chips s2 aiChips">
         <button data-ai="0" class="on">不过滤</button>
         <button data-ai="1">AI 过滤</button>
@@ -174,7 +168,7 @@
     </div>
 
     <div class="grp">
-      <h3>本轮数量上限 <span class="hint" id="maxHint">采集 / 海投：留空 = 不限</span></h3>
+      <h3>本轮数量上限 </h3>
       <div class="numrow">
         <input type="number" id="maxInput" min="1" max="999" placeholder="不限">
       </div>
@@ -186,11 +180,10 @@
         AI 开场白
         <span class="h3acts"><span class="hint" id="greetState">未开启</span></span>
       </h3>
-      <button class="swrow" id="greetSw" role="switch" aria-checked="false" title="开启后点「立即沟通」前先读这份岗位的 JD，结合知识库写一句开场白发过去">
+      <button class="swrow" id="greetSw" role="switch" aria-checked="false">
         <span class="swtrack"><i></i></span>
         <span class="swtxt">按岗位 JD 写开场白</span>
       </button>
-      <p class="note" id="greetNote">不开启就走平台默认流程。</p>
       <button class="swlink hide" id="greetGoCfg">先去填 API Key →</button>
     </div>
 
@@ -198,7 +191,7 @@
       <h3>
         检索关键词
         <span class="h3acts">
-          <button class="aigen" id="aiGenKw" title="读知识库里的整份简历，用 AI 生成通用检索词并填入下方">
+          <button class="aigen" id="aiGenKw">
             <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 3l1.9 4.6L18.5 9.5 13.9 11.4 12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"></path>
               <path d="M18 15.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1z"></path>
@@ -209,7 +202,7 @@
         </span>
       </h3>
       <div id="kwWrap">
-        <textarea id="kwInput" rows="3" spellcheck="false" placeholder="输入关键词，用空格分隔（例如：前端 开发 实施）"></textarea>
+        <textarea id="kwInput" rows="3" spellcheck="false" placeholder="输入关键词，用空格分隔"></textarea>
         <p class="note" id="aiKwNote" hidden><span id="aiKwTip"></span></p>
       </div>
     </div>
@@ -220,12 +213,12 @@
       <button class="primary" id="btnStart">
         <span>开始采集</span>
       </button>
-      <button class="seamode" id="btnSea" title="海投模式：跳过挑选，按关键词直接采集并投递（会消耗沟通额度）">
+      <button class="seamode" id="btnSea">
         <span>海投模式</span>
         <i>跳过挑选，采完直接投 ›</i>
       </button>
       <button class="ghost hide" id="btnStop">停止</button>
-      <button class="ghost hide" id="btnCloseBr" title="关掉投递专用的浏览器窗口，不影响你自己平时用的浏览器">关闭浏览器</button>
+      <button class="ghost hide" id="btnCloseBr">关闭浏览器</button>
     </div>
 
   </aside>
@@ -255,25 +248,24 @@
       <div class="poolbar">
         <input class="pinput" id="poolSearch" placeholder="搜岗位 / 公司" autocomplete="off" spellcheck="false">
         <select class="pselect" id="poolCity"><option value="">全部城市</option></select>
-        <label class="pchk" title="只看抓到了 JD 的岗位"><input type="checkbox" id="poolOnlyJd"> 只看有 JD</label>
-        <label class="pchk" title="默认隐藏已投递的岗位，勾上后显示（置灰不可选）"><input type="checkbox" id="poolShowApplied"> 显示已投递</label>
-        <label class="pchk" title="全选当前列表里未投递的岗位"><input type="checkbox" id="poolSelAll"> 全选</label>
-        <button class="ghost sm" id="poolEvalBtn" disabled title="对勾选的岗位逐个做 AI 评估（JD 分析 × 简历匹配，不打分）">AI 评估</button>
-        <button class="ghost sm" id="poolGreetBtn" disabled title="给勾选的岗位各生成一条开场白（可在详情里改）">生成开场白</button>
-        <button class="ghost sm" id="poolRepBtn" disabled title="对勾选岗位的公司查近 2 年公开负面（博查搜索 + 模型判读，按公司去重，24 小时内不重复查）">核查舆情</button>
-        <button class="ghost sm poolapply" id="poolApplyBtn" disabled title="只投勾选的岗位（逐个进详情页点沟通并发开场白）">投递选中</button>
-        <button class="ghost sm poolremove" id="poolRemoveBtn" disabled title="把勾选的岗位从岗位池里删掉（只删池里的记录，不动已投历史和任务记录）">删除选中</button>
+        <label class="pchk"><input type="checkbox" id="poolOnlyJd"> 只看有 JD</label>
+        <label class="pchk"><input type="checkbox" id="poolShowApplied"> 显示已投递</label>
+        <label class="pchk"><input type="checkbox" id="poolSelAll"> 全选</label>
+        <button class="ghost sm" id="poolEvalBtn" disabled>AI 评估</button>
+        <button class="ghost sm" id="poolGreetBtn" disabled>生成开场白</button>
+        <button class="ghost sm" id="poolRepBtn" disabled>核查舆情</button>
+        <button class="ghost sm poolapply" id="poolApplyBtn" disabled>投递选中</button>
+        <button class="ghost sm poolremove" id="poolRemoveBtn" disabled>删除选中</button>
         <span class="pcount" id="poolCount"></span>
         <span class="pgrow"></span>
-        <button class="ghost sm" id="poolFillBtn" title="把池里缺公司名 / JD 的岗位逐条打开详情页补全（后台标签，不影响你正在看的页）">补全信息</button>
-        <button class="ghost sm" id="poolRefresh" title="重新读岗位池">刷新</button>
+        <button class="ghost sm" id="poolRefresh">刷新</button>
       </div>
       <div class="poolbody">
         <div class="poollist" id="poolList"></div>
         <div class="pooldetail hide" id="poolDetail">
           <div class="pdhead">
             <div class="pdtitle" id="pdTitle"></div>
-            <button class="link sm danger" id="pdDelBtn" title="把这个岗位从岗位池里删掉">删除</button>
+            <button class="link sm danger" id="pdDelBtn">删除</button>
             <button class="link sm" id="pdClose">收起</button>
           </div>
           <div class="pdmeta" id="pdMeta"></div>
@@ -283,17 +275,17 @@
           </div>
           <div class="pdsec" id="pdEvalSec">
             <h5>AI 评估 <span class="hint" id="pdEvalHint"></span><button class="link sm right" id="pdEvalBtn">评估</button></h5>
-            <div class="pdcard" id="pdEvalBox"><span class="pdempty">点「评估」：按 JD 分析 + 简历匹配给一段简短建议（不打分）</span></div>
+            <div class="pdcard" id="pdEvalBox"><span class="pdempty">未评估</span></div>
           </div>
           <div class="pdsec" id="pdRepSec">
             <h5>公司舆情 <span class="hint" id="pdRepHint"></span><button class="link sm right" id="pdRepBtn">查该公司舆情</button></h5>
-            <div class="pdcard" id="pdRepBox"><span class="pdempty">点「查该公司舆情」：只查近 2 年公开负面（博查搜索 + 模型判读，只给线索，请点开原文核对）</span></div>
+            <div class="pdcard" id="pdRepBox"><span class="pdempty">未核查</span></div>
           </div>
           <div class="pdsec" id="pdGreetSec">
             <h5>开场白 <span class="hint" id="pdGreetState"></span></h5>
-            <textarea class="pgreet" id="pdGreetText" rows="4" spellcheck="false" placeholder="点「生成开场白」按岗位 JD + 知识库写一句；可以改，保存后投递时用你改过的版本"></textarea>
+            <textarea class="pgreet" id="pdGreetText" rows="4" spellcheck="false" placeholder="开场白（可编辑）"></textarea>
             <div class="pgreetbar">
-              <button class="ghost sm poolapply" id="pdApplyBtn" disabled title="只投这一个岗位（约 4-6 秒，消耗 1 次沟通额度）；发的就是下面这段开场白，改了没保存会先问你">直接投递</button>
+              <button class="ghost sm poolapply" id="pdApplyBtn" disabled>直接投递</button>
               <span class="hint" id="pdGreetLen"></span>
               <span class="pgrow"></span>
               <button class="ghost sm" id="pdGreetGenBtn">生成开场白</button>
@@ -303,8 +295,8 @@
         </div>
       </div>
       <div class="poolempty hide" id="poolEmpty">
-        <b>岗位池还是空的</b>
-        <p>在左侧选好城市和关键词，点「开始采集」——只采集不投递，采到的岗位（带 JD）会出现在这里。</p>
+<b>岗位池还是空的</b>
+<p>去左侧点「开始采集」</p>
       </div>
     </div>
 
@@ -344,24 +336,24 @@
               <div class="airow">
                 <button class="ghost sm" id="aiUpload">上传简历（PDF / Word）</button>
                 <button class="link sm" id="aiKbDir">打开知识库目录</button>
-                <span class="hint drop-tip">也可把文件拖进这张卡片</span>
+                
               </div>
               <div class="drop-mask"><div>松开即可解析简历<br><span>PDF / Word(.docx) / txt / md</span></div></div>
-              <textarea id="aiResume" rows="9" spellcheck="false" placeholder="支持 PDF / Word(.docx) / txt / md，上传或拖入后这里会显示解析出的文字；如果是扫描件（图片版 PDF），请直接把内容粘贴到这里"></textarea>
+              <textarea id="aiResume" rows="9" spellcheck="false" placeholder="上传 PDF / Word / txt / md，或直接粘贴简历原文"></textarea>
             </div>
 
             <div class="aicard">
-              <h4>结构化档案 <span class="hint">AI 回复的事实来源</span></h4>
+              <h4>结构化档案 </h4>
               <div class="aifields">
                 <label>姓名<input id="aiPName" autocomplete="off"></label>
                 <label>学历<input id="aiPDegree" placeholder="本科 / 硕士" autocomplete="off"></label>
                 <label>专业<input id="aiPMajor" autocomplete="off"></label>
                 <label>身份<input id="aiPStatus" placeholder="实习 / 应届 / 社招" autocomplete="off"></label>
-                <label title="「已经做过多久」，不是「未来能实习多久」；在校/应届没有经历可填「应届」">工作 / 实习年限<input id="aiPYears" placeholder="如 1 年 / 应届" autocomplete="off"></label>
+                <label>工作 / 实习年限<input id="aiPYears" placeholder="如 1 年 / 应届" autocomplete="off"></label>
                 <label>期望城市<input id="aiPCity" placeholder="如 南宁 / 深圳" autocomplete="off"></label>
                 <label class="wide">期望工作方向<input id="aiPRole" placeholder="可投多个方向，用 / 分隔，例如：Web前端 / 实施工程师 / 技术支持" autocomplete="off"></label>
                 <label class="wide">技能（用、分隔）<textarea id="aiPSkills" rows="2" spellcheck="false"></textarea></label>
-                <label class="wide" title="上传简历会自动抽取项目 / 实习 / 实践 / 在校 / 比赛经历，不要求标题一定叫「项目经历」">项目 / 实习经历（用；分隔）<textarea id="aiPProjects" rows="4" spellcheck="false" placeholder="上传简历后自动填入；也可手动补充"></textarea></label>
+                <label class="wide">项目 / 实习经历（用；分隔）<textarea id="aiPProjects" rows="4" spellcheck="false" placeholder="上传简历后自动填入"></textarea></label>
                 <label class="wide">自我介绍<textarea id="aiPIntro" rows="3" spellcheck="false"></textarea></label>
               </div>
             </div>
@@ -380,10 +372,9 @@
 
           <div class="aigrid">
             <div class="aicard full">
-              <h4>开场白技能 <span class="hint">JD 分析 × 简历匹配 · 投递时按这里约束 AI 怎么写</span><button class="link sm right" id="aiResetGreet">恢复默认</button></h4>
-              <textarea id="aiGreetSkill" rows="13" spellcheck="false" placeholder="这段文字会在每次投递前，和岗位 JD、你的知识库一起交给 AI。"></textarea>
-              <p class="note">每次投递都会重新读这段，改完点下面「保存知识库」即生效，不用重启。想更贴某个方向（比如 FDE / 实施 / 前端），把那个方向的措辞和取舍写进来就行。</p>
-            </div>
+              <h4>开场白技能 <button class="link sm right" id="aiResetGreet">恢复默认</button></h4>
+              <textarea id="aiGreetSkill" rows="13" spellcheck="false" ></textarea>
+              </div>
           </div>
 
           <div class="aiact">
@@ -395,10 +386,10 @@
         <section class="aisec hide" id="aiRun">
           <div class="aigrid">
             <div class="aicard">
-              <h4>模型设置 <span class="hint">Key 存在用户目录，覆盖更新也不会丢</span></h4>
+              <h4>模型设置 </h4>
               <div class="aifields">
-                <label class="wide">DeepSeek API Key<input id="aiKey" type="password" placeholder="sk-…（留空表示不修改）" autocomplete="off"></label>
-                <label class="wide">博查 API Key（公司舆情核查）<input id="aiBochaKey" type="password" placeholder="在 open.bochaai.com 申请（留空表示不修改）" autocomplete="off"></label>
+                <label class="wide">DeepSeek API Key<input id="aiKey" type="password" placeholder="sk-…" autocomplete="off"></label>
+                <label class="wide">博查 API Key（公司舆情核查）<input id="aiBochaKey" type="password" placeholder="sk-…" autocomplete="off"></label>
                 <label>接口地址<input id="aiBase" autocomplete="off"></label>
                 <label>模型<input id="aiModel" autocomplete="off"></label>
                 <label>回复字数上限<input id="aiMaxChars" type="number" min="20" max="200"></label>
@@ -418,7 +409,7 @@
               <h4>值守开关</h4>
               <div class="aistatrow">
                 <b id="aiWatch">未运行</b>
-                <span id="aiWatchSub">开启后每 30 秒把消息页置前扫一次未读</span>
+                <span id="aiWatchSub"></span>
               </div>
               <div class="airow">
                 <button class="primary" id="aiStart">开启值守</button>
@@ -428,7 +419,6 @@
                 <button class="ghost sm" id="aiScan">立即扫描一次</button>
                 <button class="ghost sm" id="aiDiag">抓取页面结构</button>
               </div>
-              <p class="note">浏览器保持 BOSS 登录；每 30 秒扫一次未读，点对应 HR 头像进会话回复。HR 发「想要一份附件简历」卡片时自动点「同意」；直接打字说「发下简历」时自动点底部工具栏「发简历」，随后附一段贴合当前岗位的自我介绍。和投递任务互不干扰，可同时开着。</p>
               <p class="note warn">自动回复违反平台用户协议，存在账号被限流或封禁的风险，请自行评估后再开启。</p>
 
               <h3 class="sub">发送方式</h3>
@@ -442,11 +432,6 @@
                 <button data-greet="1" class="on">AI 按 JD 写</button>
                 <button data-greet="0">用平台默认招呼</button>
               </div>
-              <p class="note">点「立即沟通」后先读这份岗位的 JD，再结合知识库写一句开场白发过去，替掉模板腔的默认招呼。
-                怎么写由「知识库 → 开场白技能」约束（JD 分析拆解、简历匹配打分、证据取舍、禁用词都在那）。
-                <span class="hint">字数上限 <input id="aiGreetChars" type="number" min="60" max="180" value="110"> 字</span>
-              </p>
-
               <h3 class="sub">HR 请求附件简历</h3>
               <div class="chips s2" id="aiAgreeMode">
                 <button data-agree="1" class="on">自动同意 + 附介绍</button>
@@ -459,7 +444,7 @@
         <section class="aisec hide" id="aiTestSec">
           <div class="aigrid">
             <div class="aicard">
-              <h4>试生成一条回复 <span class="hint">只生成不发送，用来验证 AI 是否认识你</span></h4>
+              <h4>试生成一条回复 </h4>
               <textarea id="aiTestInput" rows="3" spellcheck="false" placeholder="贴一条 HR 可能发来的消息，例如：你好，方便说下期望薪资吗？"></textarea>
               <div class="airow">
                 <button class="primary sm" id="aiTestRun">生成回复</button>
@@ -469,14 +454,14 @@
             </div>
 
             <div class="aicard">
-              <h4>批量给 HR 发消息 <span class="hint">从消息列表勾选头像，自定义内容</span></h4>
+              <h4>批量给 HR 发消息 </h4>
               <div class="airow">
                 <button class="ghost sm" id="aiBatchLoad">获取消息列表</button>
                 <button class="link sm" id="aiBatchAll">全选</button>
                 <button class="link sm" id="aiBatchNone">清空</button>
                 <span class="hint" id="aiBatchTip"></span>
               </div>
-              <div class="aibatchlist" id="aiBatchList"><div class="hint">点「获取消息列表」后，在这里勾选要发送的 HR</div></div>
+              <div class="aibatchlist" id="aiBatchList"></div>
               <label class="wide" style="margin-top:10px">要发送的消息<textarea id="aiBatchMsg" rows="3" spellcheck="false" placeholder="输入自定义消息，例如：您好，我对这个岗位很感兴趣，方便进一步沟通吗？"></textarea></label>
               <div class="airow">
                 <span class="hint">每人间隔（秒）<input id="aiBatchDelay" type="number" min="3" max="120" value="10"></span>
@@ -496,14 +481,14 @@
 
     <!-- 底部运行日志：拖动上沿调高度，双击恢复默认 -->
     <div class="logdock" id="logDock">
-      <div class="loggrip" id="logGrip" title="拖动调整日志高度 · 双击恢复默认"><span></span></div>
+      <div class="loggrip" id="logGrip"><span></span></div>
       <div class="loghead">
         <b>运行日志</b>
-        <span class="lhhint" id="logHint">拖动上沿可调高度</span>
+        <span class="lhhint" id="logHint"></span>
         <span class="lhsp"></span>
-        <button class="lhbtn" id="logCopy" title="复制全部日志">复制</button>
-        <button class="lhbtn" id="logClear" title="清空当前日志">清空</button>
-        <button class="lhbtn fold" id="logFold" title="收起 / 展开日志">
+        <button class="lhbtn" id="logCopy">复制</button>
+        <button class="lhbtn" id="logClear">清空</button>
+        <button class="lhbtn fold" id="logFold">
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
         </button>
       </div>
