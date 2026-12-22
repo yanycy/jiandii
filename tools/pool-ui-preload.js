@@ -6,10 +6,10 @@ const cities = [
 const JD1 = '岗位职责：\n1、负责公司 AI 产品的现场部署、环境搭建与调试；\n2、对接客户业务需求，完成数据接入与联调测试。\n任职要求：\n1、本科及以上，计算机相关专业，每周到岗 5 天，可实习 3 个月以上；\n2、熟悉 Linux 常用命令，能独立完成环境部署。';
 const JD2 = '岗位职责：1、参与 ToB SaaS 产品前端开发，负责管理后台页面与业务模块实现；2、基于 Vue3 + TypeScript 开发，配合后端完成接口联调。任职要求：本科在读，每周可到岗 4 天以上，熟悉 Vue3 及生态。';
 let JOBS = [
-  { id: 'j1', title: 'FDE 前线部署工程师（实习）', co: '云汐科技', sal: '200-300元/天', city: '广州', isIntern: true, kw: '前端开发', exp: '实习', edu: '本科', status: 'new', addedAt: 3, jd: JD1 },
-  { id: 'j2', title: '前端开发实习生', co: '北极星网络', sal: '150-200元/天', city: '广州', isIntern: true, kw: '前端开发', exp: '实习', edu: '本科', status: 'new', addedAt: 2, jd: JD2 },
-  { id: 'j3', title: '某个没抓到 JD 的岗位', co: '某某公司', sal: '100-120元/天', city: '南宁', isIntern: true, kw: '前端开发', exp: '实习', edu: '大专', status: 'new', addedAt: 1, jd: '' },
-  { id: 'j4', title: '已经投过的岗位', co: '旧公司', sal: '120元/天', city: '广州', isIntern: true, kw: '前端开发', exp: '实习', edu: '本科', status: 'applied', addedAt: 0, jd: JD2 },
+  { id: 'j1', title: 'FDE 前线部署工程师（实习）', co: '云汐科技', sal: '200-300元/天', city: '广州', isIntern: true, kw: '前端开发', exp: '实习', edu: '本科', status: 'new', addedAt: 3, jd: JD1, platform: 'boss' },
+  { id: 'j2', title: '前端开发实习生', co: '北极星网络', sal: '150-200元/天', city: '广州', isIntern: true, kw: '前端开发', exp: '实习', edu: '本科', status: 'new', addedAt: 2, jd: JD2, platform: 'zh' },
+  { id: 'j3', title: '某个没抓到 JD 的岗位', co: '某某公司', sal: '100-120元/天', city: '南宁', isIntern: true, kw: '前端开发', exp: '实习', edu: '大专', status: 'new', addedAt: 1, jd: '', platform: 'boss' },
+  { id: 'j4', title: '已经投过的岗位', co: '旧公司', sal: '120元/天', city: '广州', isIntern: true, kw: '前端开发', exp: '实习', edu: '本科', status: 'applied', addedAt: 0, jd: JD2, platform: 'boss' },
 ];
 const calls = { collect: [], cfg: [] };
 // 历史任务：三种类型各一条（采集 / 投递 / 老的海投无 mode）
@@ -46,6 +46,7 @@ const filterJobs = f => {
   let list = JOBS.filter(j => {
     if (!f.showApplied && j.status === 'applied') return false;
     if (f.city && j.city !== f.city) return false;
+    if (f.platform && (j.platform || 'boss') !== f.platform) return false;
     if (f.onlyJd && !(j.jd && j.jd.length >= 60)) return false;
     if (q && !((j.title + ' ' + (j.co || '')).toLowerCase().includes(q))) return false;
     return true;
@@ -56,6 +57,7 @@ const filterJobs = f => {
     new: all.filter(j => j.status === 'new').length,
     applied: all.filter(j => j.status === 'applied').length,
     byCity: all.reduce((a, j) => { a[j.city] = (a[j.city] || 0) + 1; return a; }, {}),
+    byPlatform: all.reduce((a, j) => { const p = j.platform || 'boss'; a[p] = (a[p] || 0) + 1; return a; }, {}),
   };
   return { ok: true, jobs: list, batches: [], stats };
 };

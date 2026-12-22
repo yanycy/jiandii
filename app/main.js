@@ -366,7 +366,11 @@ ipcMain.on('pool:apply', async (evt, opts) => {
   clearTimeout(stopTimer); stopTimer = null;
   clearTimeout(stopHardTimer); stopHardTimer = null;
   const seq = ++runSeq;
-  emit('state', { running: true, platform: 'boss', mode: 'pool' });
+  const hasZh = jobs.some(j => j.platform === 'zh');
+  const hasBoss = jobs.some(j => j.platform !== 'zh');
+  const primaryPlat = (hasZh && !hasBoss) ? 'zh' : 'boss';
+  const platLabel = (hasZh && hasBoss) ? 'BOSS+智联' : (hasZh ? '智联' : 'BOSS');
+  emit('state', { running: true, platform: primaryPlat, mode: 'pool' });
 
   let taskId = '';
   try {
@@ -376,17 +380,19 @@ ipcMain.on('pool:apply', async (evt, opts) => {
     cfg.bossMax = 0;
     core.saveCfg(cfg);
     const cityStr = [...new Set(jobs.map(j => j.city).filter(Boolean))].join('、') || '';
-    const meta = taskMeta('boss', {
+    const meta = taskMeta(primaryPlat, {
       city: jobs[0].city || '',
       cities: jobs.map(j => j.city).filter(Boolean),
       bossType: cfg.bossType,
+      zhType: cfg.zhType,
+      zhEdu: cfg.zhEdu,
       keywords: [...new Set(jobs.map(j => j.kw).filter(Boolean))],
       max: jobs.length,
     }, jobs.length);
     taskId = core.taskBegin({ ...meta, city: cityStr || meta.city, mode: 'pool' });
     core.taskPool(jobs);
 
-    const pre = await core.ensureChrome('boss');
+    const pre = await core.ensureChrome(primaryPlat === 'zh' ? 'zh' : 'boss');
     if (!pre.ok) {
       throw new Error(pre.noBrowser
         ? '没找到 Chrome 或 Edge。请先装任意一个浏览器（Windows 一般自带 Edge），装好后再试'
@@ -399,7 +405,7 @@ ipcMain.on('pool:apply', async (evt, opts) => {
 
     const aborted = !!(r && r.aborted);
     const finalStatus = stopRequested || aborted ? 'stopped' : (r && r.total ? 'done' : 'empty');
-    const reportFile = (r && r.total) ? core.writeReport('BOSS', cityStr || null, r.sent, r.skipped, r.failed, r.total) : null;
+    const reportFile = (r && r.total) ? core.writeReport(platLabel, cityStr || null, r.sent, r.skipped, r.failed, r.total) : null;
     const ended = core.taskEnd(finalStatus, reportFile);
     const tid = (ended && ended.id) || taskId;
     emit('run:done', {
@@ -447,7 +453,8 @@ ipcMain.on('pool:collect', async (evt, opts) => {
   clearTimeout(stopTimer); stopTimer = null;
   clearTimeout(stopHardTimer); stopHardTimer = null;
   const seq = ++runSeq;
-  emit('state', { running: true, platform: 'boss', mode: 'collect' });
+  const plat = opts.platform === 'zh' ? 'zh' : 'boss';
+  emit('state', { running: true, platform: plat, mode: 'collect' });
 
   let taskId = '';
   try {
@@ -455,22 +462,31 @@ ipcMain.on('pool:collect', async (evt, opts) => {
     const cfg = core.loadCfg();
     const raw = Number(opts.max);
     const max = Number.isFinite(raw) && raw > 0 ? Math.min(raw, 999) : 0;   // 采集上限：0 = 不限
-    cfg.bossMax = max;
+    if (plat === 'zh') {
+      cfg.zhMax = max;
+      if (opts.zhType) cfg.zhType = opts.zhType;
+      if (opts.zhEdu) cfg.zhEdu = opts.zhEdu;
+    } else {
+      cfg.bossMax = max;
+      if (opts.bossType) cfg.bossType = opts.bossType;
+    }
     cfg.autoYes = true;
     cfg.keywords = kws.slice();
     cfg.bossKeywords = kws.slice();
     cfg.nkKeywords = kws.slice();
     cfg.zhKeywords = kws.slice();
     cfg.lpKeywords = kws.slice();
-    if (opts.bossType) cfg.bossType = opts.bossType;
     cfg.city = cities[0];
     cfg.cities = cities.slice();
     core.saveCfg(cfg);
 
-    const meta = taskMeta('boss', { ...opts, keywords: kws, city: cities[0], cities }, max);
+    const meta = taskMeta(plat, {
+      ...opts, keywords: kws, city: cities[0], cities,
+      bossType: cfg.bossType, zhType: cfg.zhType, zhEdu: cfg.zhEdu,
+    }, max);
     taskId = core.taskBegin({ ...meta, mode: 'collect' });
 
-    const pre = await core.ensureChrome('boss');
+    const pre = await core.ensureChrome(plat === 'zh' ? 'zh' : 'boss');
     if (!pre.ok) {
       throw new Error(pre.noBrowser
         ? '没找到 Chrome 或 Edge。请先装任意一个浏览器（Windows 一般自带 Edge），装好后再试'
@@ -478,12 +494,12 @@ ipcMain.on('pool:collect', async (evt, opts) => {
     }
     const cdp = await core.getCdp();
 
-    const acc = await core.collectBossCities(cdp, cities, cfg, {
-      max,
-      onCity: (c, i, total) => {
-        if (total > 1) emit('log', { mode: 'line', text: `\u001b[36m  ── 城市 ${i + 1}/${total}：${c.name} ──\u001b[0m` });
-      },
-    });
+    const onCity = (c, i, total) => {
+      if (total > 1) emit('log', { mode: 'line', text: `\u001b[36m  ── 城市 ${i + 1}/${total}：${c.name} ──\u001b[0m` });
+    };
+    const acc = plat === 'zh'
+      ? await core.collectZhilianCities(cdp, cities, cfg, { max, onCity })
+      : await core.collectBossCities(cdp, cities, cfg, { max, onCity });
     if (seq !== runSeq) return;
 
     const finalStatus = stopRequested ? 'stopped' : ((acc.added + acc.updated) > 0 ? 'done' : 'empty');

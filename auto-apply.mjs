@@ -777,6 +777,8 @@ function trimItem(x) {
     id: s(x.id, 40), title: s(x.title, 60), co: s(x.co, 40), sal: s(x.sal, 20),
     city: s(x.city, 20), kw: s(x.kw, 40),
   };
+  if (x.platform) o.platform = s(x.platform, 8);
+  if (x.href) o.href = s(x.href, 400);
   if (x.edu != null) o.edu = s(x.edu, 20);
   if (x.wt != null) o.wt = s(x.wt, 20);
   if (x.wtc != null) o.wtc = s(x.wtc, 8);
@@ -2386,7 +2388,62 @@ async function zhApplyOne(cdp, job) {
 // 智联的搜索结果是实时变化的：重新打开某个关键词页时，上次采集到的岗位常已被新岗位挤到后面几页，
 // 于是「按标题在列表里找卡片」会大面积找不到。详情页地址由智联自己在 positionURL 里给出，
 // 只要岗位还没下架就能直达，是列表轮换时唯一可靠的兜底路径。
-async function zhApplyByDetail(cdp, job) {
+/** 在智联会话页（i.zhaopin.com/im）输入并发送一条消息；发完校验输入框清空 / 消息出现在「我」的气泡里 */
+async function sendZhGreeting(cdp, text) {
+  const t = String(text || '').trim();
+  if (!t) return { ok: false, why: '话术为空' };
+  const readState = async () => {
+    try {
+      return JSON.parse((await cdp.eval(`(()=>{
+        const ta=document.querySelector('textarea.im-sender__input');
+        const send=document.querySelector('.im-sender__send-btn');
+        const me=[...document.querySelectorAll('.im-message__bubble--me')];
+        return JSON.stringify({
+          has:!!ta, val:ta?String(ta.value||''):'', dis:send?!!send.disabled:true,
+          n:me.length, last:me.length?String(me[me.length-1].innerText||'').replace(/\\s+/g,' ').slice(0,160):'',
+        });})()`)) || '{}') || {};
+    } catch { return {}; }
+  };
+  const before = await readState();
+  if (!before.has) return { ok: false, why: '会话输入框没出现' };
+  const filled = await cdp.eval(`(()=>{
+    const ta=document.querySelector('textarea.im-sender__input');
+    if(!ta) return 'NO_TA';
+    ta.focus();
+    const setter=Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set;
+    setter.call(ta, ${JSON.stringify(t)});
+    ta.dispatchEvent(new Event('input',{bubbles:true}));
+    ta.dispatchEvent(new Event('change',{bubbles:true}));
+    return 'FILLED';
+  })()`).catch(() => 'ERR');
+  if (filled !== 'FILLED') return { ok: false, why: '输入失败' };
+  await sleep(500);
+  const st = await readState();
+  if (st.dis) {
+    // 个别情况下发送按钮没跟着亮起来：补发一次回车
+    await cdp.eval(`(()=>{const ta=document.querySelector('textarea.im-sender__input');
+      if(!ta) return; ta.focus();
+      ta.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));})()`).catch(() => {});
+    await sleep(800);
+  }
+  const clicked = await cdp.eval(`(()=>{
+    const b=document.querySelector('.im-sender__send-btn');
+    if(!b) return 'NO_BTN';
+    if(b.disabled) return 'DISABLED';
+    b.click(); return 'CLICKED';
+  })()`).catch(() => 'ERR');
+  if (clicked === 'NO_BTN') return { ok: false, why: '没有发送按钮' };
+  // 轮询确认发出：输入框清空，且「我」的气泡数增加或最后一条包含话术片段
+  const frag = t.replace(/\s+/g, ' ').slice(0, 18);
+  for (let k = 0; k < 8; k++) {
+    await sleep(450);
+    const a = await readState();
+    if (a.has && a.val === '' && (a.n > (before.n || 0) || (a.last && a.last.includes(frag)))) return { ok: true };
+  }
+  return { ok: false, why: clicked === 'DISABLED' ? '发送按钮不可点' : '消息未确认发出' };
+}
+
+async function zhApplyByDetail(cdp, job, opts = {}) {
   const url = String(job.url || '');
   if (!url) return { ok: false, miss: true, why: '旧任务没记录详情页地址' };
   await cdp.goto(url, 2600);
@@ -2452,8 +2509,52 @@ async function zhApplyByDetail(cdp, job) {
     await sleep(600);
   }
 
+  // 部分入口不弹成功框，按钮直接变「已投递」
+  const nowApplied = greet ? false
+    : await cdp.eval(`[...document.querySelectorAll('button')].some(x=>/^已投递$/.test((x.innerText||'').trim()))`).catch(() => false);
+  if (!greet && !nowApplied) return { ok: false, why: '未出现投递成功提示' };
+
+  // 需要发自定义开场白：点「继续沟通」进入会话页，发一条针对这个岗位的话
+  const wantGreet = String(opts.greeting || '').trim();
+  if (wantGreet) {
+    const opened = await cdp.eval(`(()=>{
+      const pick=(root)=>{
+        if(!root) return null;
+        const bs=[...root.querySelectorAll('.deliver-greeting-modal__btn,button,a')];
+        return bs.find(x=>/继续沟通/.test(String(x.innerText||'').trim()) && x.getBoundingClientRect().height>0);
+      };
+      const w=document.querySelector('.deliver-greeting-modal__wrapper');
+      const b=pick(w)||pick(document.querySelector('.summary-planes__action')||document.body);
+      if(!b) return 'NO_BTN';
+      b.click(); return 'CLICKED';
+    })()`).catch(() => 'ERR');
+    if (opened === 'CLICKED') {
+      // 会话页是同标签跳转：轮询等输入框出现
+      let ready = false;
+      for (let k = 0; k < 16; k++) {
+        await sleep(600);
+        try { if (await cdp.eval(`!!document.querySelector('textarea.im-sender__input')`)) { ready = true; break; } } catch {}
+      }
+      if (ready) {
+        const sr = await sendZhGreeting(cdp, wantGreet);
+        if (sr.ok) return { ok: true, greetSent: true };
+        return { ok: true, greetSent: false, greetWhy: sr.why || '发送失败' };
+      }
+      return { ok: true, greetSent: false, greetWhy: '会话页没打开' };
+    }
+    // 找不到继续沟通按钮：至少把弹窗收掉，结果照常算投递成功
+    await cdp.eval(`(()=>{
+      const w=document.querySelector('.deliver-greeting-modal__wrapper');
+      if(!w) return;
+      const b=[...w.querySelectorAll('.deliver-greeting-modal__btn,button,a')].find(x=>/留在此页/.test((x.innerText||'').trim()))
+        ||w.querySelector('.deliver-greeting-modal__close');
+      if(b) b.click();})()`).catch(() => {});
+    await sleep(400);
+    return { ok: true, greetSent: false, greetWhy: '没找到继续沟通按钮' };
+  }
+
+  // 不需要自定义开场白：点「留在此页」把弹窗收掉
   if (greet) {
-    // 点「留在此页」把弹窗收掉；不点「继续沟通」，那会顺带打开聊天窗
     await cdp.eval(`(()=>{
       const w=document.querySelector('.deliver-greeting-modal__wrapper');
       if(!w) return;
@@ -2461,12 +2562,134 @@ async function zhApplyByDetail(cdp, job) {
         ||w.querySelector('.deliver-greeting-modal__close');
       if(b) b.click();})()`).catch(() => {});
     await sleep(500);
-    return { ok: true };
   }
-  // 部分入口不弹成功框，按钮直接变「已投递」
-  const nowApplied = await cdp.eval(`[...document.querySelectorAll('button')].some(x=>/^已投递$/.test((x.innerText||'').trim()))`).catch(() => false);
-  if (nowApplied) return { ok: true };
-  return { ok: false, why: '未出现投递成功提示' };
+  return { ok: true };
+}
+
+// 智联详情页 JD 抓取：正文容器 .describtion-card__detail-content（页面源码里就是这个拼写）。
+// 未登录时容器会带 --guest-clamp 且页面提示「登录查看完整内容」，抓到的只是前几百字，
+// 所以抓到 guest=true 时如实标注，登录后重新采集可拿到全文。
+const ZH_JD_JS = `(()=>{
+  const pick=(sels)=>{
+    for(const s of sels){
+      const e=document.querySelector(s);
+      if(!e) continue;
+      const t=String(e.innerText||'').replace(/\\r/g,'').replace(/\\n{3,}/g,'\\n\\n').trim();
+      if(t) return t;
+    }
+    return '';
+  };
+  const jd=pick(['.describtion-card__detail-content','[class*="describtion-card__detail-content"]','[class*="detail-content"]']);
+  const title=pick(['.summary-planes__title','.jobs-deliver__title','h1']);
+  const co=pick(['.company-summary__name','.jobs-deliver__company','[class*="company-name"]']);
+  const sal=pick(['.jobs-deliver__salary','[class*="salary"]']);
+  const guest=/登录查看完整内容/.test(String(document.body.innerText||''));
+  return JSON.stringify({jd:jd.slice(0,3000),title,co,sal,guest});
+})()`;
+
+/** 后台标签逐条打开智联详情页抓 JD（不占当前工作页；登录失效/验证码自动收手） */
+async function captureZhJds(cdp, jobs, { limit = JD_CAPTURE_MAX, onProgress = null } = {}) {
+  const todo = (jobs || []).filter(j => j && j.url && !j.jd).slice(0, limit);
+  const skipped = Math.max(0, (jobs || []).length - todo.length);
+  if (!todo.length) return { ok: 0, fail: 0, skipped, why: '' };
+  let targetId = '', sessionId = '';
+  let okN = 0, failN = 0, why = '';
+  try {
+    ({ targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', background: true }, null));
+    ({ sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true }, null));
+    try { await cdp.send('Page.enable', {}, sessionId, 8000); } catch {}
+    const ev = async expr => {
+      const r = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true }, sessionId, 12000);
+      if (r.exceptionDetails) return undefined;
+      return r.result ? r.result.value : undefined;
+    };
+    for (let i = 0; i < todo.length; i++) {
+      if (STOP_FLAG) { why = '已手动停止'; break; }
+      const job = todo[i];
+      try {
+        await cdp.send('Page.navigate', { url: job.url }, sessionId, 15000);
+        let info = null;
+        for (let k = 0; k < 14; k++) {
+          await sleep(350);
+          try { info = JSON.parse((await ev(ZH_JD_JS)) || '{}') || {}; } catch { info = null; }
+          if (info && info.jd && info.jd.length >= 60) break;
+          if (k === 5 || k === 10) {
+            const u = String((await ev('location.href + "|" + document.title')) || '');
+            if (/login|passport|verify|captcha|安全验证|验证/i.test(u)) { why = '登录失效或被验证码拦截'; break; }
+          }
+        }
+        if (why) break;
+        if (info && info.jd && info.jd.length >= 60) {
+          job.jd = info.jd;
+          if (!job.sal && info.sal) job.sal = info.sal;
+          if (!job.co && info.co) job.co = info.co;
+          if (info.guest) job.jdGuest = true;
+          okN++;
+        } else failN++;
+      } catch (e) {
+        failN++;
+      }
+      if (onProgress) onProgress(i + 1, todo.length);
+      await sleep(420);
+    }
+  } catch (e) {
+    why = e.message.slice(0, 50);
+  } finally {
+    if (sessionId) { try { await cdp.send('Target.detachFromTarget', { sessionId }, null, 4000); } catch {} }
+    if (targetId) { try { await cdp.send('Target.closeTarget', { targetId }, null, 4000); } catch {} }
+  }
+  return { ok: okN, fail: failN, skipped, why };
+}
+
+/** 把智联采集条目转成岗位池入库格式 */
+function zhPoolJob(x, cityName) {
+  const wtKey = zhWtKey(x);
+  return {
+    id: x.id,
+    title: x.title,
+    co: x.co,
+    sal: x.sal,
+    city: x.city || cityName || '',
+    exp: x.exp || ZH_TYPE_LABEL[wtKey] || x.wt || '',
+    edu: x.edu || '',
+    isIntern: wtKey === 'intern',
+    kw: x.kw || '',
+    href: x.url || '',
+    platform: 'zh',
+    jd: x.jd || '',
+  };
+}
+
+/**
+ * 精准投递 · 智联只采集不入投：按城市顺序跑采集（列表 + JD）→ 写入岗位池。
+ * 配置里 cfg._collectOnly 会把 runZhilian 在「写入岗位池」后提前返回。
+ */
+export async function collectZhilianCities(cdp, cityNames, cfg, opts = {}) {
+  const list = [];
+  for (const n of (cityNames || [])) {
+    const c = findCity(n);
+    if (c && !list.some(x => x.name === c.name)) list.push(c);
+  }
+  if (!list.length) list.push(findCity('南宁') || ALL_CITIES[0]);
+  const max = Number(opts.max) || 0;
+  const onCity = typeof opts.onCity === 'function' ? opts.onCity : null;
+  const acc = { mode: 'collect', added: 0, updated: 0, total: 0, cities: list.map(c => c.name), batchIds: [], aborted: false };
+  if (list.length > 1) info(`本轮采集 ${list.length} 个城市：${acc.cities.join(' → ')}（只采不投）`);
+  for (let i = 0; i < list.length; i++) {
+    if (STOP_FLAG) { log(C.y('  已手动停止，剩余城市不再跑')); break; }
+    if (onCity) onCity(list[i], i, list.length);
+    const c2 = { ...cfg, _collectOnly: true, zhMax: max };
+    const r = await runZhilian(cdp, c2, list[i], i === 0 ? 0 : 1, null);
+    if (!r) continue;
+    if (r.mode === 'collect') {
+      acc.added += r.added || 0;
+      acc.updated += r.updated || 0;
+      acc.total = r.total || acc.total;
+      if (r.batchId) acc.batchIds.push(r.batchId);
+    }
+    if (r.aborted) { acc.aborted = true; break; }
+  }
+  return acc;
 }
 
 async function runZhilian(cdp, cfg, cityObj, _retry = 0, seed = null) {
@@ -2480,7 +2703,7 @@ async function runZhilian(cdp, cfg, cityObj, _retry = 0, seed = null) {
 
   log('');
   log(C.B(`▶ 智联招聘 · ${cityName || '全国'} · ${ZH_TYPE_LABEL[typeKey] || '实习'}`));
-  info(`关键词 ${cfg.zhKeywords.length} 组，目标投递 ${cfg.zhMax > 0 ? cfg.zhMax + ' 个' : '不限'}`);
+  info(`关键词 ${cfg.zhKeywords.length} 组，${cfg._collectOnly ? '最多采集' : '目标投递'} ${cfg.zhMax > 0 ? cfg.zhMax + ' 个' : '不限'}`);
   if (typeKey !== 'all' || edu !== '不限') {
     info(C.d(`页面筛选已勾选：工作性质=${ZH_TYPE_LABEL[typeKey] || '不限'}${edu !== '不限' ? ' · 学历=' + edu : ''}（与智联筛选条一致）`));
   }
@@ -2563,6 +2786,49 @@ async function runZhilian(cdp, cfg, cityObj, _retry = 0, seed = null) {
       return await runZhilian(cdp, cfg, cityObj, 1, seed);
     }
     err('没采集到岗位：可能未登录智联（请在浏览器窗口登录后重试），或该城市该关键词无结果'); return null;
+  }
+  taskPool(pool);
+
+  // 采集完列表，把 JD 一并抓下来（后台标签逐条读详情页）
+  if (pool.size && cfg.collectJd !== false) {
+    const need = [...pool.values()].filter(j => !j.jd && j.url && !applied.has(j.id));
+    if (need.length) {
+      logPart(C.d(`  抓取 ${need.length} 个岗位的 JD ... `));
+      let lastShown = 0;
+      const r = await captureZhJds(cdp, need, {
+        onProgress: (i, n) => {
+          if (n > 10 && i - lastShown >= 10) { lastShown = i; logPart(C.d(`${i}/${n} `)); }
+        },
+      });
+      if (r.ok) ok(`已抓 ${r.ok} 条` + (r.fail ? `，${r.fail} 条没抓到（投递时在详情页补读）` : '') + (r.skipped ? `，超上限 ${r.skipped} 条未抓` : ''));
+      else warn((r.why ? `抓取中断：${r.why}` : '一条都没抓到') + '，投递时在详情页补读');
+      taskPool(pool);
+    }
+  }
+
+  // 采集模式（岗位池 / 精准投递）：只把采到的岗位写进 pool.json，不筛选、不投递
+  if (cfg._collectOnly) {
+    const allJobs = [...pool.values()];
+    // 智联自己标记「已投递」的岗位也一并入池并标已投递，避免池里又出现一遍
+    const appliedIds = new Set([...applied, ...allJobs.filter(x => x.applied).map(x => x.id)]);
+    let r;
+    try {
+      r = Pool.ingestBatch(allJobs.map(x => zhPoolJob(x, cityName)), {
+        city: cityName,
+        keywords: cfg.zhKeywords || cfg.keywords || [],
+        type: typeKey,
+        label: ZH_TYPE_LABEL[typeKey] || typeKey,
+        mode: 'collect',
+        platform: 'zh',
+      }, { appliedIds });
+    } catch (e) {
+      err('写入岗位池失败：' + e.message);
+      return null;
+    }
+    log('');
+    ok(`已写入岗位池：新增 ${r.added} 条，已在池 ${r.updated} 条（池共 ${r.total} 条，其中已投递 ${r.applied} 条）`);
+    info('去「岗位池」页看 JD、做评估后勾选投递');
+    return { mode: 'collect', added: r.added, updated: r.updated, total: r.total, batchId: r.batchId, aborted: false, sent: [], failed: [], skipped: 0 };
   }
 
   // 候选池：普通模式本地不做方向筛选（平台返回什么就投什么）；开了 AI 过滤才交给大模型判同行业
@@ -2732,6 +2998,20 @@ async function runZhilian(cdp, cfg, cityObj, _retry = 0, seed = null) {
   hist.zhilian = [...applied];
   saveHist(hist);
   taskSkip(picked.length - todo.length + missCnt);
+  // 海投模式采到的岗位同样写进岗位池（池子只有一份数据）；投出去的标已投递
+  try {
+    const seaJobs = [...pool.values()];
+    if (seaJobs.length) {
+      Pool.ingestBatch(seaJobs.map(x => zhPoolJob(x, cityName)), {
+        city: cityName,
+        keywords: cfg.zhKeywords || cfg.keywords || [],
+        type: typeKey,
+        label: ZH_TYPE_LABEL[typeKey] || typeKey,
+        mode: 'sea',
+        platform: 'zh',
+      }, { appliedIds: applied });
+    }
+  } catch (e) { try { warn('写入岗位池失败：' + e.message.slice(0, 40)); } catch {} }
   return { sent, failed, skipped: picked.length - todo.length + missCnt, total: picked.length, aborted: ABORTED };
 }
 
@@ -3254,6 +3534,7 @@ async function main() {
     log('   简递.exe --boss --city=南宁 --max=20 --yes');
     log('   简递.exe --boss --city=南宁,广州 --max=10  连续投多个城市（BOSS 仍一次只搜一个城市）');
     log('   简递.exe --boss --collect --city=广州 只采集写入岗位池，不投递（精准投递）');
+    log('   简递.exe --zhilian --collect --city=广州 智联只采集写入岗位池（含 JD）');
     log('   简递.exe --nowcoder --max=30 --yes');
     log('   简递.exe --liepin --max=20 --yes   投递猎聘（默认全国）');
     log('   简递.exe --liepin --city=南宁 --max=10');
@@ -3303,13 +3584,23 @@ async function main() {
         }
       }
     } else if (flag('zhilian')) {
-      const cityName = opt('city', '南宁');
-      const city = findCity(cityName) || findCity('南宁');
-      const r = await runZhilian(cdp, cfg, city);
-      if (r) {
+      const raw = opt('city', '南宁') || '南宁';
+      const names = String(raw).split(/[,，\s]+/).map(x => x.trim()).filter(Boolean);
+      if (flag('collect')) {
+        // 精准投递：只采集写入岗位池，不投递
+        const r = await collectZhilianCities(cdp, names, cfg, { max: cfg.zhMax > 0 ? cfg.zhMax : 0 });
         log('');
-        ok(`成功 ${r.sent.length} · 失败 ${r.failed.length} · 跳过 ${r.skipped}`);
-        ok('报告：' + writeReport('智联', city ? city.name : null, r.sent, r.skipped, r.failed, r.total));
+        ok(`采集完成：新增 ${r.added} 条，已在池 ${r.updated} 条（池共 ${r.total} 条）`);
+        ok('岗位池：' + path.join(DATA_DIR, 'pool.json'));
+      } else {
+        const cityName = names[0] || '南宁';
+        const city = findCity(cityName) || findCity('南宁');
+        const r = await runZhilian(cdp, cfg, city);
+        if (r) {
+          log('');
+          ok(`成功 ${r.sent.length} · 失败 ${r.failed.length} · 跳过 ${r.skipped}`);
+          if (r.mode !== 'collect') ok('报告：' + writeReport('智联', city ? city.name : null, r.sent, r.skipped, r.failed, r.total));
+        }
       }
     } else if (flag('liepin')) {
       const cityName = opt('city', null);
@@ -3621,13 +3912,14 @@ export const agentApi = {
 export async function applyPoolJobs(cdp, jobs, cfg) {
   STOP_FLAG = false;
   ABORTED = false;
-  await cdp.attachPage('zhipin.com');
   const hist = loadHist();
   const applied = new Set(hist.boss || []);
+  const appliedZh = new Set(hist.zhilian || []);
   let greetAi = false;
   try { greetAi = Agt.agentState().greetAi === true; } catch { greetAi = false; }
   const sent = [], failed = [];
   let skipped = 0, blocked = 0, remaining = null;
+  let curPlat = '';
   const total = (jobs || []).length;
 
   for (let i = 0; i < total; i++) {
@@ -3635,6 +3927,56 @@ export async function applyPoolJobs(cdp, jobs, cfg) {
     const job = jobs[i];
     const tag = `[${i + 1}/${total}]`;
     try {
+      // 岗位池可能同时有 BOSS 和智联的岗位：按岗位所属平台分流，各自用对应的页面与投递流程
+      if (job.platform === 'zh') {
+        if (curPlat !== 'zh') { await cdp.attachPage('zhaopin.com'); curPlat = 'zh'; }
+        // 开场白：有编辑保存版一定用；没有则 AI 开关开着才现场生成
+        let zText = String((job.greeting && job.greeting.text) || '').trim();
+        let zSrc = '编辑版';
+        if (!zText && greetAi) {
+          try {
+            const g = await Agt.greetForJob(job);
+            if (g && g.ok && g.text) { zText = g.text; zSrc = '现场生成'; }
+          } catch (e) { warn('     开场白生成出错，沿用平台默认招呼：' + e.message.slice(0, 60)); }
+        }
+        const r = await zhApplyByDetail(cdp, { ...job, url: job.url || job.href || '' }, { greeting: zText });
+        if (r.ok) {
+          appliedZh.add(job.id); blocked = 0;
+          Pool.setStatus(job.id, 'applied', { reason: '' });
+          taskSent(job);
+          sent.push(job);
+          log(`${tag} ${C.g('✔')} ${job.title} ${C.d('|')} ${job.sal || ''} ${C.d('|')} ${job.co || '—'}`);
+          if (zText) {
+            if (r.greetSent) {
+              try { Pool.saveGreeting(job.id, zText, !!(job.greeting && job.greeting.edited)); } catch {}
+              log(`     ${C.g('✉')} 已发开场白（${zSrc}）：${zText.slice(0, 40)}${zText.length > 40 ? '…' : ''}`);
+            } else {
+              warn(`     开场白没发出（${r.greetWhy || '未知'}），沿用平台默认招呼`);
+            }
+          }
+        } else if (r.dup) {
+          appliedZh.add(job.id);
+          Pool.setStatus(job.id, 'applied', { reason: '' });
+          skipped++;
+          taskSkip(skipped);
+          log(`${tag} ${C.d('跳过')} ${job.title}（已投递）`);
+        } else if (r.miss) {
+          Pool.setStatus(job.id, 'expired', { reason: r.why || '已下架' });
+          skipped++;
+          taskSkip(skipped);
+          log(`${tag} ${C.d('跳过')} ${job.title}（失效：${r.why || '已下架'}）`);
+        } else {
+          blocked++;
+          failed.push({ ...job, reason: r.why || '未知' });
+          Pool.setStatus(job.id, 'failed', { reason: r.why || '未知' });
+          taskFailed(job, r.why || '未知');
+          log(`${tag} ${C.r('✘')} ${job.title} (${r.why || ''})`);
+          if (blocked >= 3) { err('连续 3 次投递失败，可能触发风控，已停止'); ABORTED = true; break; }
+        }
+        if (cfg.delayMs) await sleep(cfg.delayMs);
+        continue;
+      }
+      if (curPlat !== 'boss') { await cdp.attachPage('zhipin.com'); curPlat = 'boss'; }
       await cdp.goto(`https://www.zhipin.com/job_detail/${job.id}.html`, 2200);
       const btn = await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");return b?b.innerText.trim():"NOBTN";})()`);
       if (btn !== '立即沟通') {
@@ -3788,6 +4130,7 @@ export async function applyPoolJobs(cdp, jobs, cfg) {
   }
 
   hist.boss = [...applied];
+  hist.zhilian = [...appliedZh];
   saveHist(hist);
   taskSkip(skipped);
   return { sent, failed, skipped, total, aborted: ABORTED };
@@ -3799,9 +4142,20 @@ export async function fillPoolInfo(cdp, jobs, opts = {}) {
   const limit = Math.max(1, Math.min(Number(opts.limit) || 200, 400));
   const list = (jobs || []).filter(j => j && j.id && (!j.co || !j.jd)).slice(0, limit);
   if (!list.length) return { ok: 0, fail: 0, total: 0, fixed: 0, empty: true };
-  await cdp.attachPage('zhipin.com');
-  // JD 和公司名一起补：有的岗位只缺 JD、有的只缺公司名，两样都要重新读详情页
-  const r = await captureJds(cdp, list, { limit, needJd: true, needCo: true, onProgress: opts.onProgress });
+  const zhList = list.filter(j => j.platform === 'zh' && (j.url || j.href));
+  const bossList = list.filter(j => j.platform !== 'zh');
+  let okN = 0, failN = 0, why = '';
+  if (zhList.length) {
+    for (const j of zhList) if (!j.url && j.href) j.url = j.href;
+    const r = await captureZhJds(cdp, zhList, { limit, onProgress: opts.onProgress });
+    okN += r.ok; failN += r.fail; why = why || r.why || '';
+  }
+  if (bossList.length) {
+    await cdp.attachPage('zhipin.com');
+    // JD 和公司名一起补：有的岗位只缺 JD、有的只缺公司名，两样都要重新读详情页
+    const r = await captureJds(cdp, bossList, { limit, needJd: true, needCo: true, onProgress: opts.onProgress });
+    okN += r.ok; failN += r.fail; why = why || r.why || '';
+  }
   let fixed = 0;
   for (const j of list) {
     const patch = {};
@@ -3809,7 +4163,7 @@ export async function fillPoolInfo(cdp, jobs, opts = {}) {
     if (j.jd) { patch.jd = j.jd; patch.jdAt = Date.now(); }
     if (Object.keys(patch).length) { try { Pool.patchJob(j.id, patch); fixed++; } catch {} }
   }
-  return { ok: r.ok, fail: r.fail, total: list.length, fixed, why: r.why || '' };
+  return { ok: okN, fail: failN, total: list.length, fixed, why };
 }
 
 // 岗位池对外接口（供图形界面调用）

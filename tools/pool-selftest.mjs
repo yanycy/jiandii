@@ -43,6 +43,15 @@ ck('showApplied 显示已投递', L.jobs.length === 5);
 ck('搜索标题', Pool.listPool({ query: 'vue' }).jobs.length === 1);
 ck('按城市筛选', Pool.listPool({ city: '深圳' }).jobs.length === 0 && Pool.listPool({ city: '广州' }).jobs.length === 3);
 
+// 4.1) 平台字段与筛选（智联岗位）
+Pool.ingestBatch([mk('z1', '前端实习生（智联）', { platform: 'zh', href: 'https://www.zhaopin.com/jobdetail/CC1Jz1.htm' })], { city: '广州', keywords: ['前端开发'], type: 'intern', platform: 'zh' });
+ck('智联岗位带 platform=zh', Pool.getJob('z1').platform === 'zh');
+ck('按平台筛选：智联 1 条 / BOSS 不含智联', Pool.listPool({ platform: 'zh' }).jobs.length === 1 && Pool.listPool({ platform: 'boss' }).jobs.every(j => j.platform !== 'zh'));
+const stP = Pool.stats();
+ck('统计含 byPlatform', stP.byPlatform.zh === 1 && stP.byPlatform.boss >= 1, JSON.stringify(stP.byPlatform));
+ck('批次记录含平台', Pool.loadBatches()[0].platform === 'zh');
+Pool.removeJobs(['z1']);
+
 // 5) 损坏恢复
 fs.writeFileSync(path.join(dir, 'pool.json'), '{ 这不是 JSON', 'utf8');
 const rec = Pool.loadPool();

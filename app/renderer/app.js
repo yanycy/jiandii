@@ -2208,7 +2208,7 @@ function bind() {
 /* ================= 岗位池（精准投递） ================= */
 const P = {
   jobs: [], batches: [], stats: {},
-  filter: { query: '', city: '', onlyJd: false, showApplied: false },
+  filter: { query: '', city: '', platform: '', onlyJd: false, showApplied: false },
   curId: '',
   loading: false,
   sel: new Set(),        // 勾选的岗位 id（用于批量评估 / 生成开场白 / 投递）
@@ -2279,7 +2279,7 @@ async function poolRefresh(showToast) {
   P.loading = true;
   try {
     const r = await bridge.poolList({
-      query: P.filter.query, city: P.filter.city,
+      query: P.filter.query, city: P.filter.city, platform: P.filter.platform,
       onlyJd: P.filter.onlyJd, showApplied: P.filter.showApplied,
     });
     if (r && r.ok === false && r.msg) toast(r.msg);
@@ -2335,12 +2335,13 @@ function renderPool() {
     else if (status === 'expired') stTag = '<span class="pstat expired">失效</span>';
     else if (status === 'failed') stTag = '<span class="pstat failed">失败</span>';
     const sub = [j.co || '公司未显示', j.sal, j.city, j.kw ? `来自「${j.kw}」` : ''].filter(Boolean).join(' · ');
+    const plat = j.platform === 'zh' ? '智联' : 'BOSS';
     const checked = P.sel.has(j.id);
     const cb = `<label class="prow-cbwrap"><input type="checkbox" class="prow-cb" data-id="${escHtml(j.id)}"${checked ? ' checked' : ''}${status === 'applied' ? ' disabled' : ''}></label>`;
     return `<div class="prow${status === 'applied' ? ' applied' : ''}${P.curId === j.id ? ' on' : ''}" data-id="${escHtml(j.id)}">
       ${cb}
       <div class="prow-main">
-        <div class="prow-t"><b>${escHtml(j.title || '（无标题）')}</b>${j.isIntern ? '<span class="ptag intern">实习</span>' : ''}</div>
+        <div class="prow-t"><b>${escHtml(j.title || '（无标题）')}</b><span class="ptag plat">${plat}</span>${j.isIntern ? '<span class="ptag intern">实习</span>' : ''}</div>
         <div class="prow-s">${escHtml(sub)}</div>
       </div>
       <div class="prow-r">${repBadgeHtml(j.rep)}${evalBadgeHtml(j.eval)}${jdTag}${stTag}</div>
@@ -2355,7 +2356,7 @@ function openPoolJob(id) {
   P.curId = id;
   $('poolDetail').classList.remove('hide');
   $('pdTitle').textContent = j.title || '（无标题）';
-  $('pdMeta').textContent = [j.co || '公司未显示', j.sal, j.city, j.isIntern ? '实习' : '', j.exp, j.edu].filter(Boolean).join(' · ');
+  $('pdMeta').textContent = [j.platform === 'zh' ? '智联' : 'BOSS', j.co || '公司未显示', j.sal, j.city, j.isIntern ? '实习' : '', j.exp, j.edu].filter(Boolean).join(' · ');
   const jd = String(j.jd || '').trim();
   $('pdJdLen').textContent = jd ? `${jd.length} 字` : '';
   $('pdJd').textContent = jd || '（这个岗位没抓到 JD —— 采集时可能被登录墙/验证码拦了，或岗位页没有正文）';
@@ -2421,13 +2422,16 @@ function poolApplyPrompt(jobs, single) {
   const greetTip = withGreet
     ? `其中 ${withGreet} 个会用已保存/编辑的开场白，其余按「AI 开场白」开关处理`
     : '将按「AI 开场白」开关处理（开=现场生成，关=平台默认招呼）';
+  const platTip = jobs.some(j => j.platform === 'zh')
+    ? '\n智联投递后会进入会话补发开场白（已保存的开场白优先）。'
+    : '';
   if (single) {
     const j = jobs[0];
     const meta = [j.sal, j.city].filter(Boolean).join(' · ');
-    return `确认投递这个岗位？\n\n${j.title || '（无标题）'}${j.co ? ' · ' + j.co : ''}${meta ? '\n' + meta : ''}\n\n${greetTip}\n约 4-6 秒，会消耗 1 次沟通额度；已失效会自动跳过。`;
+    return `确认投递这个岗位？\n\n${j.title || '（无标题）'}${j.co ? ' · ' + j.co : ''}${meta ? '\n' + meta : ''}\n\n${greetTip}${platTip}\n约 4-6 秒，会消耗 1 次沟通额度；已失效会自动跳过。`;
   }
   const sample = jobs.slice(0, 6).map(j => `· ${j.title}（${j.co || '公司未显示'}）`).join('\n') + (jobs.length > 6 ? `\n… 等共 ${jobs.length} 个` : '');
-  return `确认投递勾选的 ${jobs.length} 个岗位？\n\n${sample}\n\n${greetTip}\n每个约 4-6 秒，会消耗沟通额度；已失效的会自动跳过。`;
+  return `确认投递勾选的 ${jobs.length} 个岗位？\n\n${sample}\n\n${greetTip}${platTip}\n每个约 4-6 秒，会消耗沟通额度；已失效的会自动跳过。`;
 }
 
 // 投递入口：工具栏「投递选中」与详情「直接投递」共用这一段
@@ -2764,8 +2768,8 @@ function initSideCollapse() {
 }
 
 function collectFormCheck() {
-  if (S.platform !== 'boss') { toast('岗位池目前只支持 BOSS 直聘，先切到 BOSS 再采集'); return null; }
-  if (!S.city) { setNote('cityNote', '请先选择城市', true); $('cityInput').focus(); return null; }
+  if (S.platform !== 'boss' && S.platform !== 'zh') { toast('岗位池目前支持 BOSS 直聘和智联招聘，先切到这两个平台再采集'); return null; }
+  if (!S.city) { setNote('cityNote', S.platform === 'zh' ? '智联要先选城市，否则会搜北京' : '请先选择城市', true); $('cityInput').focus(); return null; }
   const raw = $('maxInput').value.trim();
   const n = Number(raw);
   const max = (raw === '' || !Number.isFinite(n) || n <= 0) ? 0 : Math.min(999, Math.floor(n));
@@ -2785,9 +2789,16 @@ function startCollect() {
   if (U.forced && !$('upMask').classList.contains('hide')) { toast('请先完成更新再开始'); return; }
   const f = collectFormCheck();
   if (!f) return;
+  const plat = S.platform === 'zh' ? 'zh' : 'boss';
   if (S.cfg) {
     S.cfg.keywords = f.keywords; S.cfg.bossKeywords = f.keywords.slice();
-    S.cfg.bossMax = f.max; S.cfg.bossType = S.bossType; S.cfg.city = S.city;
+    S.cfg.zhKeywords = f.keywords.slice();
+    if (plat === 'zh') {
+      S.cfg.zhMax = f.max; S.cfg.zhType = S.zhType; S.cfg.zhEdu = S.zhEdu;
+    } else {
+      S.cfg.bossMax = f.max; S.cfg.bossType = S.bossType;
+    }
+    S.cfg.city = S.city;
     S.cfg.cities = f.cities.slice(0, MAX_CITIES);
     bridge.saveCfg(S.cfg);
   }
@@ -2796,10 +2807,10 @@ function startCollect() {
   logExpand();
   badge('run', '采集中');
   setRunning(true, 'collect');
-  $('footMsg').textContent = `正在采集（只采不投）· ${cityLabel()}`;
+  $('footMsg').textContent = `正在采集（只采不投）· ${plat === 'zh' ? '智联 ' : ''}${cityLabel()}`;
   bridge.poolCollect({
-    platform: 'boss', city: S.city, cities: f.cities, max: f.max,
-    keywords: f.keywords, bossType: S.bossType,
+    platform: plat, city: S.city, cities: f.cities, max: f.max,
+    keywords: f.keywords, bossType: S.bossType, zhType: S.zhType, zhEdu: S.zhEdu,
   });
 }
 
@@ -2825,6 +2836,7 @@ function initPoolUI() {
     debounce(() => poolRefresh(false));
   });
   $('poolCity').addEventListener('change', () => { P.filter.city = $('poolCity').value; poolRefresh(false); });
+  $('poolPlat').addEventListener('change', () => { P.filter.platform = $('poolPlat').value; poolRefresh(false); });
   $('poolOnlyJd').addEventListener('change', () => { P.filter.onlyJd = $('poolOnlyJd').checked; poolRefresh(false); });
   $('poolShowApplied').addEventListener('change', () => { P.filter.showApplied = $('poolShowApplied').checked; poolRefresh(false); });
   $('poolRefresh').addEventListener('click', () => poolRefresh(true));

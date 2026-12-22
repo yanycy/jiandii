@@ -70,11 +70,26 @@ app.whenReady().then(async () => {
     return { rows: document.querySelectorAll('#poolList .prow').length, nojd: [...document.querySelectorAll('#poolList .prow')].some(x=>x.dataset.id==='j3') };`);
   ck('只看有 JD 过滤掉无 JD 岗位', r.rows === 3 && !r.nojd, r);
 
+  // 6.1) 平台筛选 + 行内平台标签
+  r = await js(`$('poolPlat').value = 'zh'; $('poolPlat').dispatchEvent(new Event('change')); await new Promise(x=>setTimeout(x,300));
+    const zhIds = [...document.querySelectorAll('#poolList .prow')].map(x=>x.dataset.id);
+    const zhTag = document.querySelector('#poolList .prow[data-id="j2"] .ptag.plat')?.textContent;
+    $('poolPlat').value = ''; $('poolPlat').dispatchEvent(new Event('change')); await new Promise(x=>setTimeout(x,300));
+    return { zhIds, zhTag, all: document.querySelectorAll('#poolList .prow').length };`);
+  ck('按平台筛选智联岗位并显示平台标签', r.zhIds.length === 1 && r.zhIds[0] === 'j2' && r.zhTag === '智联' && r.all === 3, r);
+
   // 7) 开始采集：带参数调用 poolCollect
   r = await js(`$('poolOnlyJd').checked = false; $('poolOnlyJd').dispatchEvent(new Event('change')); await new Promise(x=>setTimeout(x,200));
     $('maxInput').value = '5'; $('btnStart').click(); await new Promise(x=>setTimeout(x,150));
     return { calls: window.__poolCalls.collect, btn: $('btnStart').querySelector('span').textContent };`);
   ck('点开始采集调用 poolCollect', r.calls.length === 1 && r.calls[0].keywords[0] === '前端开发' && r.calls[0].max === 5 && r.calls[0].cities[0] === '广州', r.calls);
+
+  // 7.1) 切到智联再点开始采集：platform=zh 且带工作性质/学历
+  r = await js(`setRunning(false); setPlatform('zh'); $('maxInput').value = '3'; $('btnStart').click(); await new Promise(x=>setTimeout(x,150));
+    const cs = window.__poolCalls.collect; const last = cs[cs.length - 1];
+    return { n: cs.length, plat: last.platform, zt: last.zhType, ze: last.zhEdu, city: last.city, foot: $('footMsg').textContent };`);
+  ck('智联开始采集：platform=zh 并带工作性质/学历', r.n === 2 && r.plat === 'zh' && r.zt === 'intern' && r.ze === '不限' && r.city === '广州', r);
+  await js(`setRunning(false); setPlatform('boss');`);
 
   // 8) 海投模式：取消确认不触发 start
   r = await js(`setRunning(false); window.__confirmBackup = window.confirm; window.confirm = () => false; $('btnSea').click(); await new Promise(x=>setTimeout(x,100)); return { running: S.running };`);
