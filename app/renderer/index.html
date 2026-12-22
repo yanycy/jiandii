@@ -101,12 +101,12 @@
         <button data-edu="本科">本科</button>
         <button data-edu="硕士">硕士</button>
       </div>
-      <h3 class="sub" title="不过滤＝平台返回什么就投什么；AI 过滤＝用大模型判断岗位是否与关键词同行业，只投相关的">岗位方向过滤</h3>
+      <h3 class="sub" title="海投模式专用：不过滤＝平台返回什么就投什么；AI 过滤＝用大模型判断岗位是否与关键词同行业，只投相关的。精准投递（岗位池）不受此开关影响">岗位方向过滤（仅海投模式）</h3>
       <div class="chips s2 aiChips">
         <button data-ai="0" class="on">不过滤</button>
         <button data-ai="1">AI 过滤</button>
       </div>
-      <p class="note">AI 过滤需先在「设置」里填 API Key</p>
+      <p class="note">仅海投模式生效；精准投递采集不过滤，靠「AI 评估」+ 你勾选</p>
     </div>
 
     <div class="grp hide" id="zhOpts">
@@ -146,7 +146,7 @@
         <button data-ai="0" class="on">不过滤</button>
         <button data-ai="1">AI 过滤</button>
       </div>
-      <p class="note">AI 过滤需先在「设置」里填 API Key</p>
+      <p class="note">仅海投模式生效；精准投递采集不过滤，靠「AI 评估」+ 你勾选</p>
     </div>
 
     <div class="grp hide" id="lpOpts">
@@ -173,7 +173,7 @@
     </div>
 
     <div class="grp">
-      <h3>本轮投递上限 <span class="hint" id="maxHint">留空 = 不限</span></h3>
+      <h3>本轮数量上限 <span class="hint" id="maxHint">采集 / 海投：留空 = 不限</span></h3>
       <div class="numrow">
         <input type="number" id="maxInput" min="1" max="999" placeholder="不限">
       </div>
@@ -217,7 +217,11 @@
 
     <div class="grp actions">
       <button class="primary" id="btnStart">
-        <span>开始投递</span>
+        <span>开始采集</span>
+      </button>
+      <button class="seamode" id="btnSea" title="海投模式：跳过挑选，按关键词直接采集并投递（会消耗沟通额度）">
+        <span>海投模式</span>
+        <i>跳过挑选，采完直接投 ›</i>
       </button>
       <button class="ghost hide" id="btnStop">停止</button>
       <button class="ghost hide" id="btnCloseBr" title="关掉投递专用的浏览器窗口，不影响你自己平时用的浏览器">关闭浏览器</button>
@@ -236,14 +240,68 @@
         <div class="st"><b id="stSeen">0</b><i>扫描</i></div>
       </div>
       <div class="tabs">
-        <button data-tab="ai" class="on">智能体</button>
+        <button data-tab="pool" class="on">岗位池</button>
+        <button data-tab="ai">智能体</button>
         <button data-tab="rep">历史任务</button>
       </div>
       <div class="badge idle" id="badge"><span></span>待命中</div>
     </div>
 
-    <!-- 上部工作区：智能体 / 历史任务 -->
+    <!-- 上部工作区：岗位池 / 智能体 / 历史任务 -->
     <div class="workarea" id="workarea">
+
+    <div class="pane" id="panePool">
+      <div class="poolbar">
+        <input class="pinput" id="poolSearch" placeholder="搜岗位 / 公司" autocomplete="off" spellcheck="false">
+        <select class="pselect" id="poolCity"><option value="">全部城市</option></select>
+        <label class="pchk" title="只看抓到了 JD 的岗位"><input type="checkbox" id="poolOnlyJd"> 只看有 JD</label>
+        <label class="pchk" title="默认隐藏已投递的岗位，勾上后显示（置灰不可选）"><input type="checkbox" id="poolShowApplied"> 显示已投递</label>
+        <label class="pchk" title="全选当前列表里未投递的岗位"><input type="checkbox" id="poolSelAll"> 全选</label>
+        <button class="ghost sm" id="poolEvalBtn" disabled title="对勾选的岗位逐个做 AI 评估（JD 分析 × 简历匹配，不打分）">AI 评估</button>
+        <button class="ghost sm" id="poolGreetBtn" disabled title="给勾选的岗位各生成一条开场白（可在详情里改）">生成开场白</button>
+        <button class="ghost sm" id="poolRepBtn" disabled title="对勾选岗位的公司查近 2 年公开负面（博查搜索 + 模型判读，按公司去重，24 小时内不重复查）">核查舆情</button>
+        <button class="ghost sm poolapply" id="poolApplyBtn" disabled title="只投勾选的岗位（逐个进详情页点沟通并发开场白）">投递选中</button>
+        <span class="pcount" id="poolCount"></span>
+        <span class="pgrow"></span>
+        <button class="ghost sm" id="poolRefresh" title="重新读岗位池">刷新</button>
+      </div>
+      <div class="poolbody">
+        <div class="poollist" id="poolList"></div>
+        <div class="pooldetail hide" id="poolDetail">
+          <div class="pdhead">
+            <div class="pdtitle" id="pdTitle"></div>
+            <button class="link sm" id="pdClose">收起</button>
+          </div>
+          <div class="pdmeta" id="pdMeta"></div>
+          <div class="pdsec">
+            <h5>岗位 JD <span class="hint" id="pdJdLen"></span></h5>
+            <div class="pdjd" id="pdJd"></div>
+          </div>
+          <div class="pdsec" id="pdEvalSec">
+            <h5>AI 评估 <span class="hint" id="pdEvalHint"></span><button class="link sm right" id="pdEvalBtn">评估</button></h5>
+            <div class="pdcard" id="pdEvalBox"><span class="pdempty">点「评估」：按 JD 分析 + 简历匹配给一段简短建议（不打分）</span></div>
+          </div>
+          <div class="pdsec" id="pdRepSec">
+            <h5>公司舆情 <span class="hint" id="pdRepHint"></span><button class="link sm right" id="pdRepBtn">查该公司舆情</button></h5>
+            <div class="pdcard" id="pdRepBox"><span class="pdempty">点「查该公司舆情」：只查近 2 年公开负面（博查搜索 + 模型判读，只给线索，请点开原文核对）</span></div>
+          </div>
+          <div class="pdsec" id="pdGreetSec">
+            <h5>开场白 <span class="hint" id="pdGreetState"></span></h5>
+            <textarea class="pgreet" id="pdGreetText" rows="4" spellcheck="false" placeholder="点「生成开场白」按岗位 JD + 知识库写一句；可以改，保存后投递时用你改过的版本"></textarea>
+            <div class="pgreetbar">
+              <span class="hint" id="pdGreetLen"></span>
+              <span class="pgrow"></span>
+              <button class="ghost sm" id="pdGreetGenBtn">生成开场白</button>
+              <button class="primary sm" id="pdGreetSaveBtn" disabled>保存</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="poolempty hide" id="poolEmpty">
+        <b>岗位池还是空的</b>
+        <p>在左侧选好城市和关键词，点「开始采集」——只采集不投递，采到的岗位（带 JD）会出现在这里。</p>
+      </div>
+    </div>
 
     <div class="pane hide" id="paneRep">
       <div class="reps" id="taskList"></div>
@@ -263,7 +321,7 @@
       </div>
     </div>
 
-    <div class="pane" id="paneAi">
+    <div class="pane hide" id="paneAi">
       <div class="aisub">
         <button data-ai="kb" class="on">知识库</button>
         <button data-ai="run">值守与设置</button>
@@ -335,6 +393,7 @@
               <h4>模型设置 <span class="hint">Key 存在用户目录，覆盖更新也不会丢</span></h4>
               <div class="aifields">
                 <label class="wide">DeepSeek API Key<input id="aiKey" type="password" placeholder="sk-…（留空表示不修改）" autocomplete="off"></label>
+                <label class="wide">博查 API Key（公司舆情核查）<input id="aiBochaKey" type="password" placeholder="在 open.bochaai.com 申请（留空表示不修改）" autocomplete="off"></label>
                 <label>接口地址<input id="aiBase" autocomplete="off"></label>
                 <label>模型<input id="aiModel" autocomplete="off"></label>
                 <label>回复字数上限<input id="aiMaxChars" type="number" min="20" max="200"></label>

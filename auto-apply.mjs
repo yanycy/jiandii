@@ -11,6 +11,8 @@ import { spawn, execSync, execFileSync } from 'node:child_process';
 import { discover, connect, portOpen, sleep } from './lib/cdp.mjs';
 // 智能体（知识库驱动的 AI 自动回复），作为独立模块挂在投递主链路旁边
 import * as Agt from './lib/agent.mjs';
+// 岗位池（采集 → 入库 → 挑选 → 投递 的新流程）
+import * as Pool from './lib/pool.mjs';
 
 // ------------------------------------------------------------------ 路径
 function resolveAppDir() {
@@ -51,6 +53,8 @@ try {
 } catch {}
 
 function ensureDir() { try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch {} }
+
+Pool.initPool(DATA_DIR);
 
 // ------------------------------------------------------------------ 配置
 // 城市码表：来自 BOSS 官方接口，覆盖全国 373 个城市，支持任意城市
@@ -813,6 +817,7 @@ export function taskBegin(meta) {
     id,
     platform: m.platform || '',
     platformName: m.platformName || '',
+    mode: m.mode || 'sea',
     city: m.city || '',
     type: m.type || '',
     typeLabel: m.typeLabel || '',
@@ -1469,6 +1474,28 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
     return null;
   }
 
+  // 采集模式（岗位池 / 精准投递）：只把采到的岗位写进 pool.json，不筛选、不投递
+  if (cfg._collectOnly) {
+    const jobs = [...pool.values()];
+    let r;
+    try {
+      r = Pool.ingestBatch(jobs, {
+        city: cityObj.name,
+        keywords: cfg.bossKeywords || cfg.keywords || [],
+        type: typeKey,
+        label: BOSS_TYPE_LABEL[typeKey] || typeKey,
+        mode: 'collect',
+      });
+    } catch (e) {
+      err('写入岗位池失败：' + e.message);
+      return null;
+    }
+    log('');
+    ok(`已写入岗位池：新增 ${r.added} 条，已在池 ${r.updated} 条（池共 ${r.total} 条，其中已投递 ${r.applied} 条）`);
+    info('去「岗位池」页看 JD、做评估后勾选投递');
+    return { mode: 'collect', added: r.added, updated: r.updated, total: r.total, batchId: r.batchId, aborted: false, sent: [], failed: [], skipped: 0 };
+  }
+
   // 2) 筛选：普通模式不筛选（平台返回什么就投什么）；开了 AI 过滤才用大模型判同行业
   const poolArr = [...pool.values()];
   const internCnt = poolArr.filter(r => r.isIntern).length;
@@ -1540,7 +1567,7 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
       const btn = await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");return b?b.innerText.trim():"NOBTN";})()`);
       if (btn !== '立即沟通') {
         log(`${tag} ${C.d('跳过')} ${job.title} (${btn})`);
-        if (btn === '继续沟通') applied.add(job.id);
+        if (btn === '继续沟通' || btn === '已沟通') applied.add(job.id);
         continue;
       }
       // 开场白用 JD：采集阶段已经抓到的直接用；没抓到的趁还停在详情页补读一次
@@ -1687,6 +1714,19 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
   hist.boss = [...applied];
   saveHist(hist);
   taskSkip(picked.length - todo.length);
+  // 海投模式采到的岗位同样写进岗位池（池子只有一份数据）；投出去的标已投递
+  try {
+    const seaJobs = [...pool.values()];
+    if (seaJobs.length) {
+      Pool.ingestBatch(seaJobs, {
+        city: cityObj.name,
+        keywords: cfg.bossKeywords || cfg.keywords || [],
+        type: typeKey,
+        label: BOSS_TYPE_LABEL[typeKey] || typeKey,
+        mode: 'sea',
+      }, { appliedIds: applied });
+    }
+  } catch (e) { try { warn('写入岗位池失败：' + e.message.slice(0, 40)); } catch {} }
   return { sent, failed, skipped: picked.length - todo.length, total: picked.length, aborted: ABORTED };
 }
 
@@ -1730,6 +1770,41 @@ export async function runBossCities(cdp, cityNames, cfg, opts = {}) {
     acc.failed.push(...r.failed);
     acc.skipped += r.skipped || 0;
     acc.total += r.total || 0;
+    if (r.aborted) { acc.aborted = true; break; }
+  }
+  return acc;
+}
+
+/**
+ * 精准投递 · 只采集不入投：按城市顺序跑采集（列表 + JD）→ 写入岗位池，不点任何「立即沟通」。
+ * 配置里 cfg._collectOnly 会把 runBoss 在「写入岗位池」后提前返回。
+ * 返回累积结果：{ mode:'collect', added, updated, total, cities, batchIds, aborted }
+ */
+export async function collectBossCities(cdp, cityNames, cfg, opts = {}) {
+  const list = [];
+  for (const n of (cityNames || [])) {
+    const c = findCity(n);
+    if (c && !list.some(x => x.name === c.name)) list.push(c);
+  }
+  if (!list.length) list.push(findCity('南宁') || ALL_CITIES[0]);
+  const max = Number(opts.max) || 0;
+  const onCity = typeof opts.onCity === 'function' ? opts.onCity : null;
+  const acc = { mode: 'collect', added: 0, updated: 0, total: 0, cities: list.map(c => c.name), batchIds: [], aborted: false };
+
+  if (list.length > 1) info(`本轮采集 ${list.length} 个城市：${acc.cities.join(' → ')}（只采不投）`);
+  for (let i = 0; i < list.length; i++) {
+    if (STOP_FLAG) { log(C.y('  已手动停止，剩余城市不再跑')); break; }
+    if (onCity) onCity(list[i], i, list.length);
+    // bossMax 在采集模式里是「这个城市最多采多少个」，逐城市重置
+    const c2 = { ...cfg, _collectOnly: true, bossMax: max };
+    const r = await runBoss(cdp, list[i], c2, i === 0 ? 0 : 1, null);
+    if (!r) continue;
+    if (r.mode === 'collect') {
+      acc.added += r.added || 0;
+      acc.updated += r.updated || 0;
+      acc.total = r.total || acc.total;
+      if (r.batchId) acc.batchIds.push(r.batchId);
+    }
     if (r.aborted) { acc.aborted = true; break; }
   }
   return acc;
@@ -3145,6 +3220,7 @@ async function main() {
     log('   简递.exe --boss --city=南宁       投递 BOSS 指定城市');
     log('   简递.exe --boss --city=南宁 --max=20 --yes');
     log('   简递.exe --boss --city=南宁,广州 --max=10  连续投多个城市（BOSS 仍一次只搜一个城市）');
+    log('   简递.exe --boss --collect --city=广州 只采集写入岗位池，不投递（精准投递）');
     log('   简递.exe --nowcoder --max=30 --yes');
     log('   简递.exe --liepin --max=20 --yes   投递猎聘（默认全国）');
     log('   简递.exe --liepin --city=南宁 --max=10');
@@ -3179,11 +3255,19 @@ async function main() {
       // 支持一次多个城市：--city=南宁,广州（BOSS 侧仍是每个城市单独搜一轮）
       const raw = opt('city', '南宁') || '南宁';
       const names = String(raw).split(/[,，\s]+/).map(x => x.trim()).filter(Boolean);
-      const r = await runBossCities(cdp, names, cfg, { max: cfg.bossMax > 0 ? cfg.bossMax : 0 });
-      if (r) {
+      if (flag('collect')) {
+        // 精准投递：只采集写入岗位池，不投递
+        const r = await collectBossCities(cdp, names, cfg, { max: cfg.bossMax > 0 ? cfg.bossMax : 0 });
         log('');
-        ok(`成功 ${r.sent.length} · 失败 ${r.failed.length} · 跳过 ${r.skipped}`);
-        ok('报告：' + writeReport('BOSS', r.cities.join('、'), r.sent, r.skipped, r.failed, r.total));
+        ok(`采集完成：新增 ${r.added} 条，已在池 ${r.updated} 条（池共 ${r.total} 条）`);
+        ok('岗位池：' + path.join(DATA_DIR, 'pool.json'));
+      } else {
+        const r = await runBossCities(cdp, names, cfg, { max: cfg.bossMax > 0 ? cfg.bossMax : 0 });
+        if (r) {
+          log('');
+          ok(`成功 ${r.sent.length} · 失败 ${r.failed.length} · 跳过 ${r.skipped}`);
+          ok('报告：' + writeReport('BOSS', r.cities.join('、'), r.sent, r.skipped, r.failed, r.total));
+        }
       }
     } else if (flag('zhilian')) {
       const cityName = opt('city', '南宁');
@@ -3494,4 +3578,289 @@ export const agentApi = {
   scanOnce: Agt.agentScanOnce,
   diag: Agt.agentDiag,
   status: Agt.agentWatchStatus,
+};
+
+/**
+ * 精准投递：只投岗位池里勾选的岗位（逐个进详情页 → 校验按钮 → 点沟通 → 发开场白）。
+ * - 有编辑保存过的开场白用编辑版；没有则按 greetAi 开关决定现场生成或沿用平台默认招呼
+ * - 结果写回 pool.json（applied / expired / failed）+ applied_history + 任务存档
+ */
+export async function applyPoolJobs(cdp, jobs, cfg) {
+  STOP_FLAG = false;
+  ABORTED = false;
+  await cdp.attachPage('zhipin.com');
+  const hist = loadHist();
+  const applied = new Set(hist.boss || []);
+  let greetAi = false;
+  try { greetAi = Agt.agentState().greetAi === true; } catch { greetAi = false; }
+  const sent = [], failed = [];
+  let skipped = 0, blocked = 0, remaining = null;
+  const total = (jobs || []).length;
+
+  for (let i = 0; i < total; i++) {
+    if (STOP_FLAG) { warn('已手动停止，本轮中断'); break; }
+    const job = jobs[i];
+    const tag = `[${i + 1}/${total}]`;
+    try {
+      await cdp.goto(`https://www.zhipin.com/job_detail/${job.id}.html`, 2200);
+      const btn = await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");return b?b.innerText.trim():"NOBTN";})()`);
+      if (btn !== '立即沟通') {
+        if (btn === '继续沟通' || btn === '已沟通') {
+          applied.add(job.id);
+          Pool.setStatus(job.id, 'applied', { reason: '' });
+          log(`${tag} ${C.d('跳过')} ${job.title}（已投递）`);
+        } else {
+          Pool.setStatus(job.id, 'expired', { reason: '按钮=' + btn });
+          log(`${tag} ${C.d('跳过')} ${job.title}（失效：${btn}）`);
+        }
+        skipped++;
+        taskSkip(skipped);
+        continue;
+      }
+
+      // 开场白：有编辑版一定用；没有则 AI 开关开着才现场生成
+      let jdInfo = {};
+      const wantGreet = greetAi || !!(job.greeting && String(job.greeting.text || '').trim());
+      if (wantGreet) {
+        if (job.jd && String(job.jd).trim().length >= 60) {
+          jdInfo = { jd: job.jd, title: job.title, sal: job.sal, co: job.co };
+        } else {
+          try { jdInfo = JSON.parse((await cdp.eval(BOSS_JD_JS)) || '{}') || {}; } catch {}
+        }
+      }
+      let pageIds0 = [];
+      if (wantGreet) { try { pageIds0 = ((await cdp.listPages()) || []).map(p => p.targetId); } catch {} }
+
+      await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");if(b)b.click();})()`);
+      await sleep(2200);
+
+      if (await loginPending(cdp) || await captchaPending(cdp)) {
+        if (!(await waitForLogin(cdp, 'BOSS 直聘'))) { ABORTED = true; break; }
+        await sleep(1200);
+        await cdp.goto(`https://www.zhipin.com/job_detail/${job.id}.html`, 2200);
+        await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");if(b)b.click();})()`);
+        await sleep(2400);
+      }
+
+      // 额度提示框
+      let dlg = { open: false };
+      try {
+        dlg = JSON.parse(await cdp.eval(`(()=>{
+          const vis=e=>{if(!e)return 0;const r=e.getBoundingClientRect();const s=getComputedStyle(e);
+            if(s.display==='none'||s.visibility==='hidden'||Number(s.opacity)===0)return 0;return r.height;};
+          for(const w of document.querySelectorAll('.dialog-wrap,.dialog-container')){
+            let h=vis(w); if(h<10){for(const c of w.querySelectorAll('*')) h=Math.max(h,vis(c));}
+            if(h<10) continue;
+            const tx=(w.innerText||'').replace(/\\s+/g,' ').trim(); if(!tx) continue;
+            const m=tx.match(/还剩\\s*(\\d+)\\s*次/);
+            return JSON.stringify({open:true,text:tx.slice(0,100),remaining:m?Number(m[1]):null,
+              limit:/已达上限|次数已用完|明日再来|已达到沟通上限/.test(tx)});
+          }
+          return JSON.stringify({open:false});})()`) || '{}');
+      } catch {}
+      if (dlg.open) {
+        if (dlg.remaining !== null) remaining = dlg.remaining;
+        if (dlg.limit) { err('今日沟通次数已达上限（BOSS 每天 150 位），明天再来'); ABORTED = true; break; }
+        try {
+          await cdp.eval(`(()=>{const w=[...document.querySelectorAll('.dialog-wrap,.dialog-container')]
+            .find(e=>e.getBoundingClientRect().height>10); if(!w)return;
+            const bs=[...w.querySelectorAll('a,button,span,div')]
+              .filter(e=>/^好$|知道了|我知道了|确定/.test((e.innerText||'').trim())&&e.getBoundingClientRect().height>0);
+            if(bs.length) bs[bs.length-1].click();})()`);
+        } catch {}
+        await sleep(1200);
+        const b2 = await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");return b?b.innerText.trim():"NOBTN";})()`);
+        if (b2 === '立即沟通') {
+          await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");if(b)b.click();})()`);
+          await sleep(2000);
+        }
+      }
+
+      const after = await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");return b?b.innerText.trim():"NOBTN";})()`);
+      let jumpedChat = false;
+      if (after === 'NOBTN') {
+        try { jumpedChat = /\/web\/geek\/chat/.test(String(await cdp.eval('location.href'))); } catch {}
+      }
+      if (after === '继续沟通' || after === '已沟通' || jumpedChat) {
+        sent.push(job); applied.add(job.id); blocked = 0;
+        Pool.setStatus(job.id, 'applied', { reason: '' });
+        taskSent(job);
+        log(`${tag} ${C.g('✔')} ${job.title} ${C.d('|')} ${job.sal} ${C.d('|')} ${job.co || '—'}`);
+
+        if (wantGreet) {
+          // 再点一次「继续沟通」进入会话
+          try {
+            const cur = String(await cdp.eval('location.href'));
+            if (!/\/web\/geek\/chat/.test(cur)) {
+              const b2 = String(await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");return b?b.innerText.trim():"NOBTN";})()`));
+              if (b2 === '继续沟通' || b2 === '已沟通') {
+                await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");if(b)b.click();})()`);
+                await sleep(2000);
+              }
+            }
+          } catch {}
+
+          let text = String((job.greeting && job.greeting.text) || '').trim();
+          let src = '编辑版';
+          if (!text) {
+            const jdSal = String(jdInfo.sal || '');
+            const salOk = jdSal.length <= 20 && /(\d+(\.\d+)?\s*[-~]?\s*\d*\s*[Kk千]|\d+\s*[-~]\s*\d+|\d+\s*元\/|元\/(天|时|月)|面议)/.test(jdSal);
+            const jdCo = String(jdInfo.co || '');
+            const gJob = {
+              ...job,
+              title: jdInfo.title || job.title,
+              sal: salOk ? jdSal : job.sal,
+              co: (jdCo && jdCo !== jdInfo.title && jdCo.length <= 30) ? jdCo : job.co,
+              jd: jdInfo.jd || job.jd || '',
+            };
+            try {
+              const g = await Agt.greetForJob(gJob);
+              if (g && g.ok && g.text) { text = g.text; src = '现场生成'; }
+            } catch (e) { warn('     开场白生成出错，沿用平台默认招呼：' + e.message.slice(0, 60)); }
+          }
+          if (text) {
+            try {
+              const sr = await Agt.sendGreetingToChat(cdp, text, { knownIds: pageIds0, preferId: cdp.targetId });
+              if (sr && sr.ok) log(`     ${C.g('✉')} 已发开场白（${src}）：${text.slice(0, 40)}${text.length > 40 ? '…' : ''}`);
+              else warn(`     开场白没发出（${(sr && sr.why) || '未知'}），沿用平台默认招呼`);
+            } catch (e) { warn('     开场白发送出错，沿用平台默认招呼：' + e.message.slice(0, 60)); }
+          }
+        }
+      } else {
+        blocked++;
+        failed.push({ ...job, reason: '按钮=' + after });
+        Pool.setStatus(job.id, 'failed', { reason: '按钮=' + after });
+        taskFailed(job, '按钮=' + after);
+        log(`${tag} ${C.r('✘')} ${job.title} (${after})`);
+        if (blocked >= 3) { err('连续 3 次无响应，可能触发风控，已停止'); ABORTED = true; break; }
+      }
+    } catch (e) {
+      blocked++;
+      failed.push({ ...job, reason: e.message.slice(0, 60) });
+      Pool.setStatus(job.id, 'failed', { reason: e.message.slice(0, 60) });
+      taskFailed(job, e.message.slice(0, 60));
+      log(`${tag} ${C.r('✘')} ${job.title} (${e.message.slice(0, 40)})`);
+      if (blocked >= 3) { err('连续 3 个岗位都没能投出去，已停止（多半是登录掉了或触发了风控）'); ABORTED = true; break; }
+    }
+    if (remaining !== null && remaining <= 1) { err('额度即将用尽，已停止'); ABORTED = true; break; }
+    if (cfg.delayMs) await sleep(cfg.delayMs);
+  }
+
+  hist.boss = [...applied];
+  saveHist(hist);
+  taskSkip(skipped);
+  return { sent, failed, skipped, total, aborted: ABORTED };
+}
+
+// 岗位池对外接口（供图形界面调用）
+export const poolApi = {
+  list: f => Pool.listPool(f || {}),
+  stats: () => Pool.stats(),
+  batches: () => Pool.loadBatches(),
+  get: id => Pool.getJob(id),
+  patch: (id, p) => Pool.patchJob(id, p),
+  setStatus: (id, st, extra) => Pool.setStatus(id, st, extra),
+  remove: ids => Pool.removeJobs(ids),
+
+  /** AI 评估：逐个用 deepseek-v4-flash 按两个 skill 简短评估，结果写回池 */
+  eval: async (ids, onProgress) => {
+    const list = (Array.isArray(ids) ? ids : []).map(String).filter(Boolean);
+    const out = { ok: true, done: 0, fail: 0, results: [] };
+    for (let i = 0; i < list.length; i++) {
+      const id = list[i];
+      const job = Pool.getJob(id);
+      let ev;
+      if (!job) {
+        out.fail++;
+        ev = { id, ok: false, msg: '岗位不在池里' };
+      } else {
+        let r;
+        try { r = await Agt.evalJob(job); } catch (e) { r = { ok: false, msg: e.message }; }
+        if (r && r.ok && r.data) {
+          const saved = { ...r.data, at: Date.now(), model: r.model || '' };
+          Pool.saveEval(id, saved);
+          out.done++;
+          ev = { id, ok: true, eval: saved };
+        } else {
+          out.fail++;
+          ev = { id, ok: false, msg: (r && r.msg) || '评估失败' };
+        }
+      }
+      out.results.push(ev);
+      if (typeof onProgress === 'function') { try { onProgress(ev, i + 1, list.length); } catch {} }
+    }
+    return out;
+  },
+
+  /** 生成开场白并存入池（不发送） */
+  greet: async id => {
+    const job = Pool.getJob(id);
+    if (!job) return { ok: false, msg: '岗位不在池里' };
+    let r;
+    try { r = await Agt.greetForJob(job); } catch (e) { r = { ok: false, msg: e.message }; }
+    if (r && r.ok && r.text) {
+      Pool.saveGreeting(id, r.text, false);
+      return { ok: true, text: r.text };
+    }
+    return { ok: false, msg: (r && r.msg) || '生成失败' };
+  },
+
+  /** 保存用户编辑后的开场白（投递时优先用这一版） */
+  greetSave: (id, text) => {
+    const t = String(text == null ? '' : text).trim();
+    if (!t) return { ok: false, msg: '话术不能为空' };
+    if (t.length > 500) return { ok: false, msg: '太长了（最多 500 字）' };
+    const j = Pool.saveGreeting(id, t, true);
+    return j ? { ok: true, text: t, at: j.greeting && j.greeting.at } : { ok: false, msg: '岗位不在池里' };
+  },
+
+  /**
+   * 公司舆情核查（只查传入的岗位）：按公司去重 → 24h 缓存 → 博查 6 组词 + 模型判读
+   * 进度事件：{ key, name, verdict, items, fromCache, jobIds, msg }
+   */
+  rep: async (ids, onProgress) => {
+    const list = (Array.isArray(ids) ? ids : []).map(String).filter(Boolean);
+    const out = { ok: true, companies: 0, done: 0, negative: 0, cached: 0, fail: 0 };
+    const groups = new Map();
+    for (const id of list) {
+      const job = Pool.getJob(id);
+      if (!job) continue;
+      const name = String(job.co || '').trim();
+      const city = String(job.city || '').trim();
+      if (!name || /^(公司未显示|未知|—|-)$/.test(name)) {
+        const rec = { verdict: 'none', items: [], note: '公司名缺失，无法核查', checkedAt: Date.now(), queries: 0, noName: true };
+        Pool.saveRep(id, rec);
+        out.fail++;
+        if (typeof onProgress === 'function') { try { onProgress({ id, ok: false, msg: '公司名缺失，无法核查' }, 1, 1); } catch {} }
+        continue;
+      }
+      const key = Agt.companyKeyOf(name, city);
+      if (!groups.has(key)) groups.set(key, { key, name, city, jobIds: [] });
+      groups.get(key).jobIds.push(id);
+    }
+    const gs = [...groups.values()];
+    out.companies = gs.length;
+    for (let i = 0; i < gs.length; i++) {
+      if (STOP_FLAG) break;
+      const g = gs[i];
+      let rec = Pool.repCacheGet(g.key);
+      const fromCache = !!rec;
+      if (!rec) {
+        let r;
+        try { r = await Agt.checkCompanyReputation(g.name, g.city); }
+        catch (e) { r = { verdict: 'error', items: [], note: String(e.message || e).slice(0, 80), checkedAt: Date.now(), queries: 0 }; }
+        rec = { ...r, name: g.name, city: g.city };
+        if (rec.verdict !== 'error') Pool.repCacheSet(g.key, rec);
+      }
+      for (const jid of g.jobIds) Pool.saveRep(jid, { ...rec, fromCache });
+      out.done++;
+      if (fromCache) out.cached++;
+      if (rec.verdict === 'negative') out.negative++;
+      if (typeof onProgress === 'function') {
+        try { onProgress({ key: g.key, name: g.name, verdict: rec.verdict, items: (rec.items || []).length, fromCache, jobIds: g.jobIds, msg: rec.note }, i + 1, gs.length); } catch {}
+      }
+    }
+    out.ok = out.fail === 0 || out.done > 0;
+    return out;
+  },
 };

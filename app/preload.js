@@ -44,6 +44,15 @@ contextBridge.exposeInMainWorld('api', {
   agentBatchStop: () => ipcRenderer.invoke('agent:batchStop'),
   agentOpenKbDir: () => ipcRenderer.invoke('agent:openKbDir'),
 
+  // 岗位池（精准投递）
+  poolList: f => ipcRenderer.invoke('pool:list', f || {}),
+  poolCollect: opts => ipcRenderer.send('pool:collect', opts),
+  poolEval: ids => ipcRenderer.invoke('pool:eval', ids || []),
+  poolGreet: id => ipcRenderer.invoke('pool:greet', id),
+  poolGreetSave: (id, text) => ipcRenderer.invoke('pool:greetSave', id, text),
+  poolRep: ids => ipcRenderer.invoke('pool:rep', ids || []),
+  poolApply: ids => ipcRenderer.send('pool:apply', { ids: ids || [] }),
+
   // 版本更新
   checkUpdate: () => ipcRenderer.invoke('update:check'),  downloadUpdate: v => ipcRenderer.invoke('update:download', v),
   installUpdate: () => ipcRenderer.invoke('update:install'),
@@ -53,7 +62,7 @@ contextBridge.exposeInMainWorld('api', {
 
   // 事件订阅
   on: (channel, cb) => {
-    const allow = ['log', 'log:append', 'state', 'run:done', 'run:error', 'update:available', 'update:progress', 'update:noclose'];
+    const allow = ['log', 'log:append', 'state', 'run:done', 'run:error', 'pool:done', 'pool:error', 'pool:event', 'update:available', 'update:progress', 'update:noclose'];
     if (!allow.includes(channel)) return () => {};
     const fn = (e, payload) => cb(payload);
     ipcRenderer.on(channel, fn);
