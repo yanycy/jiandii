@@ -1,0 +1,52 @@
+// 岗位池界面离屏自测用：模拟主进程 API（不碰真实数据）
+const cities = [
+  { name: '广州', code: '101280100', prov: '广东' },
+  { name: '南宁', code: '101300100', prov: '广西' },
+];
+const JD1 = '岗位职责：\n1、负责公司 AI 产品的现场部署、环境搭建与调试；\n2、对接客户业务需求，完成数据接入与联调测试。\n任职要求：\n1、本科及以上，计算机相关专业，每周到岗 5 天，可实习 3 个月以上；\n2、熟悉 Linux 常用命令，能独立完成环境部署。';
+const JD2 = '岗位职责：1、参与 ToB SaaS 产品前端开发，负责管理后台页面与业务模块实现；2、基于 Vue3 + TypeScript 开发，配合后端完成接口联调。任职要求：本科在读，每周可到岗 4 天以上，熟悉 Vue3 及生态。';
+let JOBS = [
+  { id: 'j1', title: 'FDE 前线部署工程师（实习）', co: '云汐科技', sal: '200-300元/天', city: '广州', isIntern: true, kw: '前端开发', exp: '实习', edu: '本科', status: 'new', addedAt: 3, jd: JD1 },
+  { id: 'j2', title: '前端开发实习生', co: '北极星网络', sal: '150-200元/天', city: '广州', isIntern: true, kw: '前端开发', exp: '实习', edu: '本科', status: 'new', addedAt: 2, jd: JD2 },
+  { id: 'j3', title: '某个没抓到 JD 的岗位', co: '某某公司', sal: '100-120元/天', city: '南宁', isIntern: true, kw: '前端开发', exp: '实习', edu: '大专', status: 'new', addedAt: 1, jd: '' },
+  { id: 'j4', title: '已经投过的岗位', co: '旧公司', sal: '120元/天', city: '广州', isIntern: true, kw: '前端开发', exp: '实习', edu: '本科', status: 'applied', addedAt: 0, jd: JD2 },
+];
+const calls = { collect: [], cfg: [] };
+const filterJobs = f => {
+  f = f || {};
+  const q = String(f.query || '').toLowerCase();
+  let list = JOBS.filter(j => {
+    if (!f.showApplied && j.status === 'applied') return false;
+    if (f.city && j.city !== f.city) return false;
+    if (f.onlyJd && !(j.jd && j.jd.length >= 60)) return false;
+    if (q && !((j.title + ' ' + (j.co || '')).toLowerCase().includes(q))) return false;
+    return true;
+  });
+  const all = JOBS;
+  const stats = {
+    total: all.length,
+    new: all.filter(j => j.status === 'new').length,
+    applied: all.filter(j => j.status === 'applied').length,
+    byCity: all.reduce((a, j) => { a[j.city] = (a[j.city] || 0) + 1; return a; }, {}),
+  };
+  return { ok: true, jobs: list, batches: [], stats };
+};
+const base = {
+  state: async () => ({
+    version: '1.2.21-selftest',
+    cfg: { city: '广州', cities: ['广州'], favCities: ['广州', '南宁'], keywords: ['前端开发'], bossKeywords: ['前端开发'], bossMax: 5, bossType: 'intern' },
+    cities, allCities: cities,
+    counts: { boss: 0, nowcoder: 0, zhilian: 0, liepin: 0 },
+    tasks: [],
+  }),
+  saveCfg: async c => { calls.cfg.push(JSON.parse(JSON.stringify(c))); return { ok: true }; },
+  poolList: async f => filterJobs(f),
+  poolCollect: opts => { calls.collect.push(JSON.parse(JSON.stringify(opts))); },
+  start: () => {},
+  stop: () => {},
+  agentState: async () => ({ hasKey: false, greetAi: false, greetChars: 110 }),
+  agentKb: async () => ({}),
+};
+window.api = new Proxy(base, { get: (t, k) => (k in t ? t[k] : async () => ({})) });
+window.__poolCalls = calls;
+window.__setJobs = js => { JOBS = js; };

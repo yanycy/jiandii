@@ -262,6 +262,88 @@ ipcMain.handle('app:chromeStatus', async () => {
   } catch { return { ok: false }; }
 });
 
+// ------------------------------------------------------------------ 岗位池（精准投递）
+ipcMain.handle('pool:list', (e, filter) => {
+  try { return core.poolApi.list(filter || {}); }
+  catch (err) { return { ok: false, msg: err.message, jobs: [], batches: [], stats: {} }; }
+});
+
+ipcMain.on('pool:collect', async (evt, opts) => {
+  if (running) { emit('pool:error', '任务正在运行中'); return; }
+  opts = opts || {};
+  const kws = Array.isArray(opts.keywords) ? opts.keywords.map(s => String(s).trim()).filter(Boolean) : [];
+  if (!kws.length) { emit('pool:error', '还没有填写检索关键词 —— 在左侧「检索关键词」里填几个，用空格分隔'); return; }
+  const q = (Array.isArray(opts.cities) ? opts.cities : []).map(x => String(x || '').trim()).filter(Boolean);
+  if (opts.city) q.unshift(String(opts.city).trim());
+  const cities = [...new Set(q)].slice(0, 6);
+  if (!cities.length) { emit('pool:error', '请先选择城市'); return; }
+
+  running = true;
+  stopRequested = false;
+  stopToken++;
+  clearTimeout(stopTimer); stopTimer = null;
+  clearTimeout(stopHardTimer); stopHardTimer = null;
+  const seq = ++runSeq;
+  emit('state', { running: true, platform: 'boss', mode: 'collect' });
+
+  let taskId = '';
+  try {
+    core.resetStop();
+    const cfg = core.loadCfg();
+    const raw = Number(opts.max);
+    const max = Number.isFinite(raw) && raw > 0 ? Math.min(raw, 999) : 0;   // 采集上限：0 = 不限
+    cfg.bossMax = max;
+    cfg.autoYes = true;
+    cfg.keywords = kws.slice();
+    cfg.bossKeywords = kws.slice();
+    cfg.nkKeywords = kws.slice();
+    cfg.zhKeywords = kws.slice();
+    cfg.lpKeywords = kws.slice();
+    if (opts.bossType) cfg.bossType = opts.bossType;
+    cfg.city = cities[0];
+    cfg.cities = cities.slice();
+    core.saveCfg(cfg);
+
+    const meta = taskMeta('boss', { ...opts, keywords: kws, city: cities[0], cities }, max);
+    taskId = core.taskBegin({ ...meta, mode: 'collect' });
+
+    const pre = await core.ensureChrome('boss');
+    if (!pre.ok) {
+      throw new Error(pre.noBrowser
+        ? '没找到 Chrome 或 Edge。请先装任意一个浏览器（Windows 一般自带 Edge），装好后再试'
+        : '浏览器调试通道未就绪，请查看运行日志里的排查提示');
+    }
+    const cdp = await core.getCdp();
+
+    const acc = await core.collectBossCities(cdp, cities, cfg, {
+      max,
+      onCity: (c, i, total) => {
+        if (total > 1) emit('log', { mode: 'line', text: `\u001b[36m  ── 城市 ${i + 1}/${total}：${c.name} ──\u001b[0m` });
+      },
+    });
+    if (seq !== runSeq) return;
+
+    const finalStatus = stopRequested ? 'stopped' : ((acc.added + acc.updated) > 0 ? 'done' : 'empty');
+    core.taskEnd(finalStatus);
+    emit('pool:done', {
+      ok: true, added: acc.added || 0, updated: acc.updated || 0, total: acc.total || 0,
+      cities: acc.cities || cities, stopped: !!stopRequested, taskId,
+    });
+  } catch (err) {
+    if (seq !== runSeq) return;
+    core.taskEnd(stopRequested ? 'stopped' : 'failed');
+    if (stopRequested) emit('pool:done', { ok: false, stopped: true, msg: '已手动停止', taskId });
+    else emit('pool:error', (err && err.message) || String(err));
+  } finally {
+    clearTimeout(stopTimer); stopTimer = null;
+    clearTimeout(stopHardTimer); stopHardTimer = null;
+    if (seq === runSeq) {
+      running = false;
+      emit('state', { running: false });
+    }
+  }
+});
+
 ipcMain.on('run:start', async (evt, opts) => {
   if (running) { emit('run:error', '任务正在运行中'); return; }
 
@@ -509,6 +591,7 @@ ipcMain.on('run:stop', () => {
     try { const ended = core.taskEnd('stopped'); tid = (ended && ended.id) || ''; } catch {}
     emit('state', { running: false });
     emit('run:done', { ok: false, msg: '已手动停止', sent: 0, failed: 0, skipped: 0, total: 0, reportFile: null, taskId: tid, stopped: true });
+    emit('pool:done', { ok: false, stopped: true, msg: '已手动停止', taskId: tid });
   }, 10000);
 });
 

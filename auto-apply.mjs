@@ -11,6 +11,8 @@ import { spawn, execSync, execFileSync } from 'node:child_process';
 import { discover, connect, portOpen, sleep } from './lib/cdp.mjs';
 // 智能体（知识库驱动的 AI 自动回复），作为独立模块挂在投递主链路旁边
 import * as Agt from './lib/agent.mjs';
+// 岗位池（采集 → 入库 → 挑选 → 投递 的新流程）
+import * as Pool from './lib/pool.mjs';
 
 // ------------------------------------------------------------------ 路径
 function resolveAppDir() {
@@ -51,6 +53,8 @@ try {
 } catch {}
 
 function ensureDir() { try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch {} }
+
+Pool.initPool(DATA_DIR);
 
 // ------------------------------------------------------------------ 配置
 // 城市码表：来自 BOSS 官方接口，覆盖全国 373 个城市，支持任意城市
@@ -813,6 +817,7 @@ export function taskBegin(meta) {
     id,
     platform: m.platform || '',
     platformName: m.platformName || '',
+    mode: m.mode || 'sea',
     city: m.city || '',
     type: m.type || '',
     typeLabel: m.typeLabel || '',
@@ -1469,6 +1474,28 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
     return null;
   }
 
+  // 采集模式（岗位池 / 精准投递）：只把采到的岗位写进 pool.json，不筛选、不投递
+  if (cfg._collectOnly) {
+    const jobs = [...pool.values()];
+    let r;
+    try {
+      r = Pool.ingestBatch(jobs, {
+        city: cityObj.name,
+        keywords: cfg.bossKeywords || cfg.keywords || [],
+        type: typeKey,
+        label: BOSS_TYPE_LABEL[typeKey] || typeKey,
+        mode: 'collect',
+      });
+    } catch (e) {
+      err('写入岗位池失败：' + e.message);
+      return null;
+    }
+    log('');
+    ok(`已写入岗位池：新增 ${r.added} 条，已在池 ${r.updated} 条（池共 ${r.total} 条，其中已投递 ${r.applied} 条）`);
+    info('去「岗位池」页看 JD、做评估后勾选投递');
+    return { mode: 'collect', added: r.added, updated: r.updated, total: r.total, batchId: r.batchId, aborted: false, sent: [], failed: [], skipped: 0 };
+  }
+
   // 2) 筛选：普通模式不筛选（平台返回什么就投什么）；开了 AI 过滤才用大模型判同行业
   const poolArr = [...pool.values()];
   const internCnt = poolArr.filter(r => r.isIntern).length;
@@ -1540,7 +1567,7 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
       const btn = await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");return b?b.innerText.trim():"NOBTN";})()`);
       if (btn !== '立即沟通') {
         log(`${tag} ${C.d('跳过')} ${job.title} (${btn})`);
-        if (btn === '继续沟通') applied.add(job.id);
+        if (btn === '继续沟通' || btn === '已沟通') applied.add(job.id);
         continue;
       }
       // 开场白用 JD：采集阶段已经抓到的直接用；没抓到的趁还停在详情页补读一次
@@ -1687,6 +1714,19 @@ async function runBoss(cdp, cityObj, cfg, _retry = 0, seed = null) {
   hist.boss = [...applied];
   saveHist(hist);
   taskSkip(picked.length - todo.length);
+  // 海投模式采到的岗位同样写进岗位池（池子只有一份数据）；投出去的标已投递
+  try {
+    const seaJobs = [...pool.values()];
+    if (seaJobs.length) {
+      Pool.ingestBatch(seaJobs, {
+        city: cityObj.name,
+        keywords: cfg.bossKeywords || cfg.keywords || [],
+        type: typeKey,
+        label: BOSS_TYPE_LABEL[typeKey] || typeKey,
+        mode: 'sea',
+      }, { appliedIds: applied });
+    }
+  } catch (e) { try { warn('写入岗位池失败：' + e.message.slice(0, 40)); } catch {} }
   return { sent, failed, skipped: picked.length - todo.length, total: picked.length, aborted: ABORTED };
 }
 
@@ -1730,6 +1770,41 @@ export async function runBossCities(cdp, cityNames, cfg, opts = {}) {
     acc.failed.push(...r.failed);
     acc.skipped += r.skipped || 0;
     acc.total += r.total || 0;
+    if (r.aborted) { acc.aborted = true; break; }
+  }
+  return acc;
+}
+
+/**
+ * 精准投递 · 只采集不入投：按城市顺序跑采集（列表 + JD）→ 写入岗位池，不点任何「立即沟通」。
+ * 配置里 cfg._collectOnly 会把 runBoss 在「写入岗位池」后提前返回。
+ * 返回累积结果：{ mode:'collect', added, updated, total, cities, batchIds, aborted }
+ */
+export async function collectBossCities(cdp, cityNames, cfg, opts = {}) {
+  const list = [];
+  for (const n of (cityNames || [])) {
+    const c = findCity(n);
+    if (c && !list.some(x => x.name === c.name)) list.push(c);
+  }
+  if (!list.length) list.push(findCity('南宁') || ALL_CITIES[0]);
+  const max = Number(opts.max) || 0;
+  const onCity = typeof opts.onCity === 'function' ? opts.onCity : null;
+  const acc = { mode: 'collect', added: 0, updated: 0, total: 0, cities: list.map(c => c.name), batchIds: [], aborted: false };
+
+  if (list.length > 1) info(`本轮采集 ${list.length} 个城市：${acc.cities.join(' → ')}（只采不投）`);
+  for (let i = 0; i < list.length; i++) {
+    if (STOP_FLAG) { log(C.y('  已手动停止，剩余城市不再跑')); break; }
+    if (onCity) onCity(list[i], i, list.length);
+    // bossMax 在采集模式里是「这个城市最多采多少个」，逐城市重置
+    const c2 = { ...cfg, _collectOnly: true, bossMax: max };
+    const r = await runBoss(cdp, list[i], c2, i === 0 ? 0 : 1, null);
+    if (!r) continue;
+    if (r.mode === 'collect') {
+      acc.added += r.added || 0;
+      acc.updated += r.updated || 0;
+      acc.total = r.total || acc.total;
+      if (r.batchId) acc.batchIds.push(r.batchId);
+    }
     if (r.aborted) { acc.aborted = true; break; }
   }
   return acc;
@@ -3145,6 +3220,7 @@ async function main() {
     log('   简递.exe --boss --city=南宁       投递 BOSS 指定城市');
     log('   简递.exe --boss --city=南宁 --max=20 --yes');
     log('   简递.exe --boss --city=南宁,广州 --max=10  连续投多个城市（BOSS 仍一次只搜一个城市）');
+    log('   简递.exe --boss --collect --city=广州 只采集写入岗位池，不投递（精准投递）');
     log('   简递.exe --nowcoder --max=30 --yes');
     log('   简递.exe --liepin --max=20 --yes   投递猎聘（默认全国）');
     log('   简递.exe --liepin --city=南宁 --max=10');
@@ -3179,11 +3255,19 @@ async function main() {
       // 支持一次多个城市：--city=南宁,广州（BOSS 侧仍是每个城市单独搜一轮）
       const raw = opt('city', '南宁') || '南宁';
       const names = String(raw).split(/[,，\s]+/).map(x => x.trim()).filter(Boolean);
-      const r = await runBossCities(cdp, names, cfg, { max: cfg.bossMax > 0 ? cfg.bossMax : 0 });
-      if (r) {
+      if (flag('collect')) {
+        // 精准投递：只采集写入岗位池，不投递
+        const r = await collectBossCities(cdp, names, cfg, { max: cfg.bossMax > 0 ? cfg.bossMax : 0 });
         log('');
-        ok(`成功 ${r.sent.length} · 失败 ${r.failed.length} · 跳过 ${r.skipped}`);
-        ok('报告：' + writeReport('BOSS', r.cities.join('、'), r.sent, r.skipped, r.failed, r.total));
+        ok(`采集完成：新增 ${r.added} 条，已在池 ${r.updated} 条（池共 ${r.total} 条）`);
+        ok('岗位池：' + path.join(DATA_DIR, 'pool.json'));
+      } else {
+        const r = await runBossCities(cdp, names, cfg, { max: cfg.bossMax > 0 ? cfg.bossMax : 0 });
+        if (r) {
+          log('');
+          ok(`成功 ${r.sent.length} · 失败 ${r.failed.length} · 跳过 ${r.skipped}`);
+          ok('报告：' + writeReport('BOSS', r.cities.join('、'), r.sent, r.skipped, r.failed, r.total));
+        }
       }
     } else if (flag('zhilian')) {
       const cityName = opt('city', '南宁');
@@ -3494,4 +3578,15 @@ export const agentApi = {
   scanOnce: Agt.agentScanOnce,
   diag: Agt.agentDiag,
   status: Agt.agentWatchStatus,
+};
+
+// 岗位池对外接口（供图形界面调用）
+export const poolApi = {
+  list: f => Pool.listPool(f || {}),
+  stats: () => Pool.stats(),
+  batches: () => Pool.loadBatches(),
+  get: id => Pool.getJob(id),
+  patch: (id, p) => Pool.patchJob(id, p),
+  setStatus: (id, st, extra) => Pool.setStatus(id, st, extra),
+  remove: ids => Pool.removeJobs(ids),
 };

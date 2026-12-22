@@ -101,12 +101,12 @@
         <button data-edu="本科">本科</button>
         <button data-edu="硕士">硕士</button>
       </div>
-      <h3 class="sub" title="不过滤＝平台返回什么就投什么；AI 过滤＝用大模型判断岗位是否与关键词同行业，只投相关的">岗位方向过滤</h3>
+      <h3 class="sub" title="海投模式专用：不过滤＝平台返回什么就投什么；AI 过滤＝用大模型判断岗位是否与关键词同行业，只投相关的。精准投递（岗位池）不受此开关影响">岗位方向过滤（仅海投模式）</h3>
       <div class="chips s2 aiChips">
         <button data-ai="0" class="on">不过滤</button>
         <button data-ai="1">AI 过滤</button>
       </div>
-      <p class="note">AI 过滤需先在「设置」里填 API Key</p>
+      <p class="note">仅海投模式生效；精准投递采集不过滤，靠「AI 评估」+ 你勾选</p>
     </div>
 
     <div class="grp hide" id="zhOpts">
@@ -146,7 +146,7 @@
         <button data-ai="0" class="on">不过滤</button>
         <button data-ai="1">AI 过滤</button>
       </div>
-      <p class="note">AI 过滤需先在「设置」里填 API Key</p>
+      <p class="note">仅海投模式生效；精准投递采集不过滤，靠「AI 评估」+ 你勾选</p>
     </div>
 
     <div class="grp hide" id="lpOpts">
@@ -173,7 +173,7 @@
     </div>
 
     <div class="grp">
-      <h3>本轮投递上限 <span class="hint" id="maxHint">留空 = 不限</span></h3>
+      <h3>本轮数量上限 <span class="hint" id="maxHint">采集 / 海投：留空 = 不限</span></h3>
       <div class="numrow">
         <input type="number" id="maxInput" min="1" max="999" placeholder="不限">
       </div>
@@ -217,7 +217,11 @@
 
     <div class="grp actions">
       <button class="primary" id="btnStart">
-        <span>开始投递</span>
+        <span>开始采集</span>
+      </button>
+      <button class="seamode" id="btnSea" title="海投模式：跳过挑选，按关键词直接采集并投递（会消耗沟通额度）">
+        <span>海投模式</span>
+        <i>跳过挑选，采完直接投 ›</i>
       </button>
       <button class="ghost hide" id="btnStop">停止</button>
       <button class="ghost hide" id="btnCloseBr" title="关掉投递专用的浏览器窗口，不影响你自己平时用的浏览器">关闭浏览器</button>
@@ -236,14 +240,46 @@
         <div class="st"><b id="stSeen">0</b><i>扫描</i></div>
       </div>
       <div class="tabs">
-        <button data-tab="ai" class="on">智能体</button>
+        <button data-tab="pool" class="on">岗位池</button>
+        <button data-tab="ai">智能体</button>
         <button data-tab="rep">历史任务</button>
       </div>
       <div class="badge idle" id="badge"><span></span>待命中</div>
     </div>
 
-    <!-- 上部工作区：智能体 / 历史任务 -->
+    <!-- 上部工作区：岗位池 / 智能体 / 历史任务 -->
     <div class="workarea" id="workarea">
+
+    <div class="pane" id="panePool">
+      <div class="poolbar">
+        <input class="pinput" id="poolSearch" placeholder="搜岗位 / 公司" autocomplete="off" spellcheck="false">
+        <select class="pselect" id="poolCity"><option value="">全部城市</option></select>
+        <label class="pchk" title="只看抓到了 JD 的岗位"><input type="checkbox" id="poolOnlyJd"> 只看有 JD</label>
+        <label class="pchk" title="默认隐藏已投递的岗位，勾上后显示（置灰不可选）"><input type="checkbox" id="poolShowApplied"> 显示已投递</label>
+        <span class="pcount" id="poolCount"></span>
+        <span class="pgrow"></span>
+        <button class="ghost sm" id="poolRefresh" title="重新读岗位池">刷新</button>
+      </div>
+      <div class="poolbody">
+        <div class="poollist" id="poolList"></div>
+        <div class="pooldetail hide" id="poolDetail">
+          <div class="pdhead">
+            <div class="pdtitle" id="pdTitle"></div>
+            <button class="link sm" id="pdClose">收起</button>
+          </div>
+          <div class="pdmeta" id="pdMeta"></div>
+          <div class="pdsec">
+            <h5>岗位 JD <span class="hint" id="pdJdLen"></span></h5>
+            <div class="pdjd" id="pdJd"></div>
+          </div>
+          <div id="pdExtra"></div>
+        </div>
+      </div>
+      <div class="poolempty hide" id="poolEmpty">
+        <b>岗位池还是空的</b>
+        <p>在左侧选好城市和关键词，点「开始采集」——只采集不投递，采到的岗位（带 JD）会出现在这里。</p>
+      </div>
+    </div>
 
     <div class="pane hide" id="paneRep">
       <div class="reps" id="taskList"></div>
@@ -263,7 +299,7 @@
       </div>
     </div>
 
-    <div class="pane" id="paneAi">
+    <div class="pane hide" id="paneAi">
       <div class="aisub">
         <button data-ai="kb" class="on">知识库</button>
         <button data-ai="run">值守与设置</button>
