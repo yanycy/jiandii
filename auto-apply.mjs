@@ -3580,6 +3580,178 @@ export const agentApi = {
   status: Agt.agentWatchStatus,
 };
 
+/**
+ * 精准投递：只投岗位池里勾选的岗位（逐个进详情页 → 校验按钮 → 点沟通 → 发开场白）。
+ * - 有编辑保存过的开场白用编辑版；没有则按 greetAi 开关决定现场生成或沿用平台默认招呼
+ * - 结果写回 pool.json（applied / expired / failed）+ applied_history + 任务存档
+ */
+export async function applyPoolJobs(cdp, jobs, cfg) {
+  STOP_FLAG = false;
+  ABORTED = false;
+  await cdp.attachPage('zhipin.com');
+  const hist = loadHist();
+  const applied = new Set(hist.boss || []);
+  let greetAi = false;
+  try { greetAi = Agt.agentState().greetAi === true; } catch { greetAi = false; }
+  const sent = [], failed = [];
+  let skipped = 0, blocked = 0, remaining = null;
+  const total = (jobs || []).length;
+
+  for (let i = 0; i < total; i++) {
+    if (STOP_FLAG) { warn('已手动停止，本轮中断'); break; }
+    const job = jobs[i];
+    const tag = `[${i + 1}/${total}]`;
+    try {
+      await cdp.goto(`https://www.zhipin.com/job_detail/${job.id}.html`, 2200);
+      const btn = await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");return b?b.innerText.trim():"NOBTN";})()`);
+      if (btn !== '立即沟通') {
+        if (btn === '继续沟通' || btn === '已沟通') {
+          applied.add(job.id);
+          Pool.setStatus(job.id, 'applied', { reason: '' });
+          log(`${tag} ${C.d('跳过')} ${job.title}（已投递）`);
+        } else {
+          Pool.setStatus(job.id, 'expired', { reason: '按钮=' + btn });
+          log(`${tag} ${C.d('跳过')} ${job.title}（失效：${btn}）`);
+        }
+        skipped++;
+        taskSkip(skipped);
+        continue;
+      }
+
+      // 开场白：有编辑版一定用；没有则 AI 开关开着才现场生成
+      let jdInfo = {};
+      const wantGreet = greetAi || !!(job.greeting && String(job.greeting.text || '').trim());
+      if (wantGreet) {
+        if (job.jd && String(job.jd).trim().length >= 60) {
+          jdInfo = { jd: job.jd, title: job.title, sal: job.sal, co: job.co };
+        } else {
+          try { jdInfo = JSON.parse((await cdp.eval(BOSS_JD_JS)) || '{}') || {}; } catch {}
+        }
+      }
+      let pageIds0 = [];
+      if (wantGreet) { try { pageIds0 = ((await cdp.listPages()) || []).map(p => p.targetId); } catch {} }
+
+      await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");if(b)b.click();})()`);
+      await sleep(2200);
+
+      if (await loginPending(cdp) || await captchaPending(cdp)) {
+        if (!(await waitForLogin(cdp, 'BOSS 直聘'))) { ABORTED = true; break; }
+        await sleep(1200);
+        await cdp.goto(`https://www.zhipin.com/job_detail/${job.id}.html`, 2200);
+        await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");if(b)b.click();})()`);
+        await sleep(2400);
+      }
+
+      // 额度提示框
+      let dlg = { open: false };
+      try {
+        dlg = JSON.parse(await cdp.eval(`(()=>{
+          const vis=e=>{if(!e)return 0;const r=e.getBoundingClientRect();const s=getComputedStyle(e);
+            if(s.display==='none'||s.visibility==='hidden'||Number(s.opacity)===0)return 0;return r.height;};
+          for(const w of document.querySelectorAll('.dialog-wrap,.dialog-container')){
+            let h=vis(w); if(h<10){for(const c of w.querySelectorAll('*')) h=Math.max(h,vis(c));}
+            if(h<10) continue;
+            const tx=(w.innerText||'').replace(/\\s+/g,' ').trim(); if(!tx) continue;
+            const m=tx.match(/还剩\\s*(\\d+)\\s*次/);
+            return JSON.stringify({open:true,text:tx.slice(0,100),remaining:m?Number(m[1]):null,
+              limit:/已达上限|次数已用完|明日再来|已达到沟通上限/.test(tx)});
+          }
+          return JSON.stringify({open:false});})()`) || '{}');
+      } catch {}
+      if (dlg.open) {
+        if (dlg.remaining !== null) remaining = dlg.remaining;
+        if (dlg.limit) { err('今日沟通次数已达上限（BOSS 每天 150 位），明天再来'); ABORTED = true; break; }
+        try {
+          await cdp.eval(`(()=>{const w=[...document.querySelectorAll('.dialog-wrap,.dialog-container')]
+            .find(e=>e.getBoundingClientRect().height>10); if(!w)return;
+            const bs=[...w.querySelectorAll('a,button,span,div')]
+              .filter(e=>/^好$|知道了|我知道了|确定/.test((e.innerText||'').trim())&&e.getBoundingClientRect().height>0);
+            if(bs.length) bs[bs.length-1].click();})()`);
+        } catch {}
+        await sleep(1200);
+        const b2 = await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");return b?b.innerText.trim():"NOBTN";})()`);
+        if (b2 === '立即沟通') {
+          await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");if(b)b.click();})()`);
+          await sleep(2000);
+        }
+      }
+
+      const after = await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");return b?b.innerText.trim():"NOBTN";})()`);
+      let jumpedChat = false;
+      if (after === 'NOBTN') {
+        try { jumpedChat = /\/web\/geek\/chat/.test(String(await cdp.eval('location.href'))); } catch {}
+      }
+      if (after === '继续沟通' || after === '已沟通' || jumpedChat) {
+        sent.push(job); applied.add(job.id); blocked = 0;
+        Pool.setStatus(job.id, 'applied', { reason: '' });
+        taskSent(job);
+        log(`${tag} ${C.g('✔')} ${job.title} ${C.d('|')} ${job.sal} ${C.d('|')} ${job.co || '—'}`);
+
+        if (wantGreet) {
+          // 再点一次「继续沟通」进入会话
+          try {
+            const cur = String(await cdp.eval('location.href'));
+            if (!/\/web\/geek\/chat/.test(cur)) {
+              const b2 = String(await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");return b?b.innerText.trim():"NOBTN";})()`));
+              if (b2 === '继续沟通' || b2 === '已沟通') {
+                await cdp.eval(`(()=>{const b=document.querySelector(".btn-startchat");if(b)b.click();})()`);
+                await sleep(2000);
+              }
+            }
+          } catch {}
+
+          let text = String((job.greeting && job.greeting.text) || '').trim();
+          let src = '编辑版';
+          if (!text) {
+            const jdSal = String(jdInfo.sal || '');
+            const salOk = jdSal.length <= 20 && /(\d+(\.\d+)?\s*[-~]?\s*\d*\s*[Kk千]|\d+\s*[-~]\s*\d+|\d+\s*元\/|元\/(天|时|月)|面议)/.test(jdSal);
+            const jdCo = String(jdInfo.co || '');
+            const gJob = {
+              ...job,
+              title: jdInfo.title || job.title,
+              sal: salOk ? jdSal : job.sal,
+              co: (jdCo && jdCo !== jdInfo.title && jdCo.length <= 30) ? jdCo : job.co,
+              jd: jdInfo.jd || job.jd || '',
+            };
+            try {
+              const g = await Agt.greetForJob(gJob);
+              if (g && g.ok && g.text) { text = g.text; src = '现场生成'; }
+            } catch (e) { warn('     开场白生成出错，沿用平台默认招呼：' + e.message.slice(0, 60)); }
+          }
+          if (text) {
+            try {
+              const sr = await Agt.sendGreetingToChat(cdp, text, { knownIds: pageIds0, preferId: cdp.targetId });
+              if (sr && sr.ok) log(`     ${C.g('✉')} 已发开场白（${src}）：${text.slice(0, 40)}${text.length > 40 ? '…' : ''}`);
+              else warn(`     开场白没发出（${(sr && sr.why) || '未知'}），沿用平台默认招呼`);
+            } catch (e) { warn('     开场白发送出错，沿用平台默认招呼：' + e.message.slice(0, 60)); }
+          }
+        }
+      } else {
+        blocked++;
+        failed.push({ ...job, reason: '按钮=' + after });
+        Pool.setStatus(job.id, 'failed', { reason: '按钮=' + after });
+        taskFailed(job, '按钮=' + after);
+        log(`${tag} ${C.r('✘')} ${job.title} (${after})`);
+        if (blocked >= 3) { err('连续 3 次无响应，可能触发风控，已停止'); ABORTED = true; break; }
+      }
+    } catch (e) {
+      blocked++;
+      failed.push({ ...job, reason: e.message.slice(0, 60) });
+      Pool.setStatus(job.id, 'failed', { reason: e.message.slice(0, 60) });
+      taskFailed(job, e.message.slice(0, 60));
+      log(`${tag} ${C.r('✘')} ${job.title} (${e.message.slice(0, 40)})`);
+      if (blocked >= 3) { err('连续 3 个岗位都没能投出去，已停止（多半是登录掉了或触发了风控）'); ABORTED = true; break; }
+    }
+    if (remaining !== null && remaining <= 1) { err('额度即将用尽，已停止'); ABORTED = true; break; }
+    if (cfg.delayMs) await sleep(cfg.delayMs);
+  }
+
+  hist.boss = [...applied];
+  saveHist(hist);
+  taskSkip(skipped);
+  return { sent, failed, skipped, total, aborted: ABORTED };
+}
+
 // 岗位池对外接口（供图形界面调用）
 export const poolApi = {
   list: f => Pool.listPool(f || {}),
@@ -3640,5 +3812,55 @@ export const poolApi = {
     if (t.length > 500) return { ok: false, msg: '太长了（最多 500 字）' };
     const j = Pool.saveGreeting(id, t, true);
     return j ? { ok: true, text: t, at: j.greeting && j.greeting.at } : { ok: false, msg: '岗位不在池里' };
+  },
+
+  /**
+   * 公司舆情核查（只查传入的岗位）：按公司去重 → 24h 缓存 → 博查 6 组词 + 模型判读
+   * 进度事件：{ key, name, verdict, items, fromCache, jobIds, msg }
+   */
+  rep: async (ids, onProgress) => {
+    const list = (Array.isArray(ids) ? ids : []).map(String).filter(Boolean);
+    const out = { ok: true, companies: 0, done: 0, negative: 0, cached: 0, fail: 0 };
+    const groups = new Map();
+    for (const id of list) {
+      const job = Pool.getJob(id);
+      if (!job) continue;
+      const name = String(job.co || '').trim();
+      const city = String(job.city || '').trim();
+      if (!name || /^(公司未显示|未知|—|-)$/.test(name)) {
+        const rec = { verdict: 'none', items: [], note: '公司名缺失，无法核查', checkedAt: Date.now(), queries: 0, noName: true };
+        Pool.saveRep(id, rec);
+        out.fail++;
+        if (typeof onProgress === 'function') { try { onProgress({ id, ok: false, msg: '公司名缺失，无法核查' }, 1, 1); } catch {} }
+        continue;
+      }
+      const key = Agt.companyKeyOf(name, city);
+      if (!groups.has(key)) groups.set(key, { key, name, city, jobIds: [] });
+      groups.get(key).jobIds.push(id);
+    }
+    const gs = [...groups.values()];
+    out.companies = gs.length;
+    for (let i = 0; i < gs.length; i++) {
+      if (STOP_FLAG) break;
+      const g = gs[i];
+      let rec = Pool.repCacheGet(g.key);
+      const fromCache = !!rec;
+      if (!rec) {
+        let r;
+        try { r = await Agt.checkCompanyReputation(g.name, g.city); }
+        catch (e) { r = { verdict: 'error', items: [], note: String(e.message || e).slice(0, 80), checkedAt: Date.now(), queries: 0 }; }
+        rec = { ...r, name: g.name, city: g.city };
+        if (rec.verdict !== 'error') Pool.repCacheSet(g.key, rec);
+      }
+      for (const jid of g.jobIds) Pool.saveRep(jid, { ...rec, fromCache });
+      out.done++;
+      if (fromCache) out.cached++;
+      if (rec.verdict === 'negative') out.negative++;
+      if (typeof onProgress === 'function') {
+        try { onProgress({ key: g.key, name: g.name, verdict: rec.verdict, items: (rec.items || []).length, fromCache, jobIds: g.jobIds, msg: rec.note }, i + 1, gs.length); } catch {}
+      }
+    }
+    out.ok = out.fail === 0 || out.done > 0;
+    return out;
   },
 };

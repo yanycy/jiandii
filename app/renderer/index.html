@@ -259,6 +259,8 @@
         <label class="pchk" title="全选当前列表里未投递的岗位"><input type="checkbox" id="poolSelAll"> 全选</label>
         <button class="ghost sm" id="poolEvalBtn" disabled title="对勾选的岗位逐个做 AI 评估（JD 分析 × 简历匹配，不打分）">AI 评估</button>
         <button class="ghost sm" id="poolGreetBtn" disabled title="给勾选的岗位各生成一条开场白（可在详情里改）">生成开场白</button>
+        <button class="ghost sm" id="poolRepBtn" disabled title="对勾选岗位的公司查近 2 年公开负面（博查搜索 + 模型判读，按公司去重，24 小时内不重复查）">核查舆情</button>
+        <button class="ghost sm poolapply" id="poolApplyBtn" disabled title="只投勾选的岗位（逐个进详情页点沟通并发开场白）">投递选中</button>
         <span class="pcount" id="poolCount"></span>
         <span class="pgrow"></span>
         <button class="ghost sm" id="poolRefresh" title="重新读岗位池">刷新</button>
@@ -278,6 +280,10 @@
           <div class="pdsec" id="pdEvalSec">
             <h5>AI 评估 <span class="hint" id="pdEvalHint"></span><button class="link sm right" id="pdEvalBtn">评估</button></h5>
             <div class="pdcard" id="pdEvalBox"><span class="pdempty">点「评估」：按 JD 分析 + 简历匹配给一段简短建议（不打分）</span></div>
+          </div>
+          <div class="pdsec" id="pdRepSec">
+            <h5>公司舆情 <span class="hint" id="pdRepHint"></span><button class="link sm right" id="pdRepBtn">查该公司舆情</button></h5>
+            <div class="pdcard" id="pdRepBox"><span class="pdempty">点「查该公司舆情」：只查近 2 年公开负面（博查搜索 + 模型判读，只给线索，请点开原文核对）</span></div>
           </div>
           <div class="pdsec" id="pdGreetSec">
             <h5>开场白 <span class="hint" id="pdGreetState"></span></h5>
@@ -387,6 +393,7 @@
               <h4>模型设置 <span class="hint">Key 存在用户目录，覆盖更新也不会丢</span></h4>
               <div class="aifields">
                 <label class="wide">DeepSeek API Key<input id="aiKey" type="password" placeholder="sk-…（留空表示不修改）" autocomplete="off"></label>
+                <label class="wide">博查 API Key（公司舆情核查）<input id="aiBochaKey" type="password" placeholder="在 open.bochaai.com 申请（留空表示不修改）" autocomplete="off"></label>
                 <label>接口地址<input id="aiBase" autocomplete="off"></label>
                 <label>模型<input id="aiModel" autocomplete="off"></label>
                 <label>回复字数上限<input id="aiMaxChars" type="number" min="20" max="200"></label>

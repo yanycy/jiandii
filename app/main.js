@@ -289,6 +289,96 @@ ipcMain.handle('pool:greetSave', (e, id, text) => {
   catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
 });
 
+ipcMain.handle('pool:rep', async (e, ids) => {
+  try {
+    const st = core.agentApi.state();
+    if (!st || !st.hasBocha) return { ok: false, msg: '还没填博查 API Key（在「智能体 → 值守与设置」里填）' };
+    return await core.poolApi.rep(ids, (ev, i, n) => emit('pool:event', { kind: 'rep', ...ev, i, n }));
+  } catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
+});
+
+ipcMain.on('pool:apply', async (evt, opts) => {
+  if (running) { emit('pool:error', '任务正在运行中'); return; }
+  opts = opts || {};
+  const ids = (Array.isArray(opts.ids) ? opts.ids : []).map(String).filter(Boolean);
+  if (!ids.length) { emit('pool:error', '先勾选要投递的岗位'); return; }
+  const jobs = [];
+  for (const id of ids) {
+    const j = core.poolApi.get(id);
+    if (j && j.status !== 'applied') jobs.push(j);
+  }
+  if (!jobs.length) { emit('pool:error', '勾选的岗位都已经投递过了，没有可投的'); return; }
+
+  running = true;
+  stopRequested = false;
+  stopToken++;
+  clearTimeout(stopTimer); stopTimer = null;
+  clearTimeout(stopHardTimer); stopHardTimer = null;
+  const seq = ++runSeq;
+  emit('state', { running: true, platform: 'boss', mode: 'pool' });
+
+  let taskId = '';
+  try {
+    core.resetStop();
+    const cfg = core.loadCfg();
+    cfg.autoYes = true;
+    cfg.bossMax = 0;
+    core.saveCfg(cfg);
+    const cityStr = [...new Set(jobs.map(j => j.city).filter(Boolean))].join('、') || '';
+    const meta = taskMeta('boss', {
+      city: jobs[0].city || '',
+      cities: jobs.map(j => j.city).filter(Boolean),
+      bossType: cfg.bossType,
+      keywords: [...new Set(jobs.map(j => j.kw).filter(Boolean))],
+      max: jobs.length,
+    }, jobs.length);
+    taskId = core.taskBegin({ ...meta, city: cityStr || meta.city, mode: 'pool' });
+    core.taskPool(jobs);
+
+    const pre = await core.ensureChrome('boss');
+    if (!pre.ok) {
+      throw new Error(pre.noBrowser
+        ? '没找到 Chrome 或 Edge。请先装任意一个浏览器（Windows 一般自带 Edge），装好后再试'
+        : '浏览器调试通道未就绪，请查看运行日志里的排查提示');
+    }
+    const cdp = await core.getCdp();
+
+    const r = await core.applyPoolJobs(cdp, jobs, cfg);
+    if (seq !== runSeq) return;
+
+    const aborted = !!(r && r.aborted);
+    const finalStatus = stopRequested || aborted ? 'stopped' : (r && r.total ? 'done' : 'empty');
+    const reportFile = (r && r.total) ? core.writeReport('BOSS', cityStr || null, r.sent, r.skipped, r.failed, r.total) : null;
+    const ended = core.taskEnd(finalStatus, reportFile);
+    const tid = (ended && ended.id) || taskId;
+    emit('run:done', {
+      ok: !!(r && r.total),
+      sent: r ? r.sent.length : 0,
+      failed: r ? r.failed.length : 0,
+      skipped: r ? r.skipped : 0,
+      total: r ? r.total : 0,
+      stopped: !!stopRequested,
+      aborted,
+      items: ((r && r.sent) || []).slice(0, 500).map(x => ({ title: x.title, sal: x.sal, co: x.co, city: x.city })),
+      reportFile,
+      taskId: tid,
+      msg: r && r.total ? '' : '没有可投递的岗位',
+    });
+  } catch (err) {
+    if (seq !== runSeq) return;
+    core.taskEnd(stopRequested ? 'stopped' : 'failed');
+    if (stopRequested) emit('run:done', { ok: false, msg: '已手动停止', sent: 0, failed: 0, skipped: 0, total: 0, reportFile: null, taskId, stopped: true });
+    else emit('run:error', (err && err.message) || String(err));
+  } finally {
+    clearTimeout(stopTimer); stopTimer = null;
+    clearTimeout(stopHardTimer); stopHardTimer = null;
+    if (seq === runSeq) {
+      running = false;
+      emit('state', { running: false });
+    }
+  }
+});
+
 ipcMain.on('pool:collect', async (evt, opts) => {
   if (running) { emit('pool:error', '任务正在运行中'); return; }
   opts = opts || {};

@@ -68,6 +68,21 @@ const base = {
     j.greeting = { text: String(text || '').trim(), edited: true, at: Date.now() };
     return { ok: true, text: j.greeting.text };
   },
+  poolRep: async ids => {
+    calls.rep = calls.rep || []; calls.rep.push((ids || []).slice());
+    let neg = 0;
+    for (const id of (ids || [])) {
+      const j = JOBS.find(x => x.id === id); if (!j) continue;
+      if (id === 'j1') {
+        j.rep = { verdict: 'negative', name: j.co, city: j.city, checkedAt: Date.now(), queries: 6, fromCache: false, note: '近 2 年检索到 1 条公开负面（共查 6 组关键词）', items: [{ platform: '小红书', date: '2026-03-02', dateKnown: true, title: '云汐科技入职体验分享', snippet: '有员工提到绩效延迟发放', url: 'https://www.xiaohongshu.com/explore/abc', reason: '欠薪' }] };
+        neg++;
+      } else {
+        j.rep = { verdict: 'none', name: j.co, city: j.city, checkedAt: Date.now(), queries: 6, fromCache: false, note: '近 2 年未检索到公开负面（信息有限，共查 6 组关键词）', items: [] };
+      }
+    }
+    return { ok: true, companies: (ids || []).length, done: (ids || []).length, negative: neg, cached: 0, fail: 0 };
+  },
+  poolApply: ids => { calls.apply = calls.apply || []; calls.apply.push((ids || []).slice()); },
   start: () => {},
   stop: () => {},
   agentState: async () => ({ hasKey: true, greetAi: true, greetChars: 180 }),

@@ -1389,6 +1389,7 @@ function aiFillCfg(st) {
   $('aiDelayMax').value = st.delayMax || 90;
   $('aiMaxPerHour').value = st.maxPerHour || 3;
   $('aiKey').placeholder = st.hasKey ? `已保存 ${st.keyMask}（留空表示不修改）` : 'sk-…';
+  if ($('aiBochaKey')) $('aiBochaKey').placeholder = st.hasBocha ? `已保存 ${st.bochaMask}（留空表示不修改）` : '在 open.bochaai.com 申请';
   if ($('aiGreetChars')) $('aiGreetChars').value = st.greetChars || 110;
   AI.greetMode = st.greetAi === true ? 1 : 0;
   greetRender(st);
@@ -1627,6 +1628,7 @@ function aiBind() {
   $('aiSaveCfg').onclick = async () => {
     const patch = {
       apiKey: $('aiKey').value,
+      bochaApiKey: $('aiBochaKey') ? $('aiBochaKey').value : '',
       baseUrl: $('aiBase').value,
       model: $('aiModel').value,
       maxChars: $('aiMaxChars').value,
@@ -1642,6 +1644,7 @@ function aiBind() {
     const st = await bridge.agentCfgSave(patch);
     if (st && st.ok !== false) {
       $('aiKey').value = '';
+      if ($('aiBochaKey')) $('aiBochaKey').value = '';
       aiSetState(st);
       aiFillCfg(st);
       $('aiCfgTip').textContent = '已保存';
@@ -2167,6 +2170,15 @@ function evalBadgeHtml(ev) {
   const c = VERDICT_CLS[ev.verdict] || 'ok';
   return `<span class="pverdict ${c}">${escHtml(ev.verdict)}</span>`;
 }
+function repBadgeHtml(rep) {
+  if (!rep || !rep.verdict) return '';
+  if (rep.verdict === 'negative') {
+    const n = (rep.items || []).length;
+    return `<span class="prep neg" title="近 2 年检索到 ${n} 条公开负面，点开看详情">负面 ${n}</span>`;
+  }
+  if (rep.verdict === 'none' && !rep.noName) return '<span class="prep none" title="未检索到公开负面（信息有限，不代表没有问题）">未查到</span>';
+  return '';
+}
 function fmtTime(t) {
   try {
     const d = new Date(t);
@@ -2177,9 +2189,11 @@ function fmtTime(t) {
 
 function syncSelUI() {
   const n = P.sel.size;
-  const ev = $('poolEvalBtn'), gr = $('poolGreetBtn');
+  const ev = $('poolEvalBtn'), gr = $('poolGreetBtn'), rp = $('poolRepBtn'), ap = $('poolApplyBtn');
   if (ev) { ev.textContent = n ? `AI 评估 (${n})` : 'AI 评估'; ev.disabled = P.busy || !n; }
   if (gr) { gr.textContent = n ? `生成开场白 (${n})` : '生成开场白'; gr.disabled = P.busy || !n; }
+  if (rp) { rp.textContent = n ? `核查舆情 (${n})` : '核查舆情'; rp.disabled = P.busy || !n; }
+  if (ap) { ap.textContent = n ? `投递选中 (${n})` : '投递选中'; ap.disabled = P.busy || !n; }
   const all = $('poolSelAll');
   if (all) {
     const ids = P.jobs.filter(j => j.status !== 'applied').map(j => j.id);
@@ -2274,7 +2288,7 @@ function renderPool() {
         <div class="prow-t"><b>${escHtml(j.title || '（无标题）')}</b>${j.isIntern ? '<span class="ptag intern">实习</span>' : ''}</div>
         <div class="prow-s">${escHtml(sub)}</div>
       </div>
-      <div class="prow-r">${evalBadgeHtml(j.eval)}${jdTag}${stTag}</div>
+      <div class="prow-r">${repBadgeHtml(j.rep)}${evalBadgeHtml(j.eval)}${jdTag}${stTag}</div>
     </div>`;
   }).join('');
   syncSelUI();
@@ -2293,7 +2307,78 @@ function openPoolJob(id) {
   $('pdJd').classList.toggle('empty', !jd);
   document.querySelectorAll('#poolList .prow').forEach(el => el.classList.toggle('on', el.dataset.id === id));
   renderPdEval(j);
+  renderPdRep(j);
   renderPdGreet(j);
+}
+
+function renderPdRep(j) {
+  const box = $('pdRepBox'), hint = $('pdRepHint'), btn = $('pdRepBtn');
+  if (!box) return;
+  const r = j && j.rep;
+  const co = String((j && j.co) || '').trim();
+  const noCo = !co || /^(公司未显示|未知|—|-)$/.test(co);
+  if (btn) btn.style.display = noCo ? 'none' : '';
+  if (!r || !r.verdict) {
+    box.innerHTML = `<span class="pdempty">${noCo ? '这个岗位没有公司名，无法核查舆情' : '点「查该公司舆情」：只查近 2 年公开负面（博查搜索 + 模型判读，只给线索，请点开原文核对）'}</span>`;
+    if (hint) hint.textContent = '';
+    if (btn) btn.textContent = '查该公司舆情';
+    return;
+  }
+  const meta = [r.fromCache ? '缓存' : '', r.checkedAt ? fmtTime(r.checkedAt) : ''].filter(Boolean).join(' · ');
+  if (r.verdict === 'error') {
+    box.innerHTML = `<span class="pdempty">核查失败：${escHtml(r.note || '未知原因')}</span>`;
+    if (hint) hint.textContent = '';
+    if (btn) btn.textContent = '重试';
+    return;
+  }
+  if (r.verdict === 'negative') {
+    const items = (r.items || []).map(it => `<div class="repitem">
+      <div class="repihead"><span class="reptag">${escHtml(it.platform || '网页')}</span><span class="repdate">${it.dateKnown ? escHtml(it.date) : '时间未知'}</span><span class="repreason">${escHtml(it.reason || '负面')}</span></div>
+      <a class="replink" href="${escHtml(it.url || '#')}" target="_blank" rel="noreferrer">${escHtml(it.title || it.url || '')}</a>
+      ${it.snippet ? `<div class="repsnip">${escHtml(it.snippet)}</div>` : ''}
+    </div>`).join('');
+    box.innerHTML = `<div class="pdrepnote warn">${escHtml(r.note || '')}</div>${items}`;
+  } else {
+    box.innerHTML = `<div class="pdrepnote">${escHtml(r.note || '未检索到公开负面（信息有限）')}</div>`;
+  }
+  if (hint) hint.textContent = meta;
+  if (btn) btn.textContent = '重新核查';
+}
+
+async function runRep(ids) {
+  if (P.busy) return;
+  const list = (ids || []).filter(Boolean);
+  if (!list.length) { toast('先勾选岗位'); return; }
+  P.busy = true; syncSelUI();
+  try {
+    const r = await bridge.poolRep(list);
+    if (r && r.ok === false && r.msg) { await poolRefresh(false); toast(r.msg); return; }
+    await poolRefresh(false);
+    const neg = (r && r.negative) || 0, n = (r && r.done) || 0, cached = (r && r.cached) || 0;
+    toast(`舆情核查完成：${n} 家公司` + (neg ? `，${neg} 家检索到负面` : '，未检索到负面') + (cached ? `（${cached} 家来自缓存）` : ''));
+  } catch (e) { toast('舆情核查失败：' + (e.message || e)); }
+  finally { P.busy = false; syncSelUI(); }
+}
+
+function runPoolApply() {
+  if (S.running) { toast('有任务正在运行，先等它结束或点停止'); return; }
+  const ids = [...P.sel];
+  if (!ids.length) { toast('先勾选要投递的岗位'); return; }
+  const jobs = P.jobs.filter(j => P.sel.has(j.id));
+  const withGreet = jobs.filter(j => j.greeting && j.greeting.text).length;
+  const sample = jobs.slice(0, 6).map(j => `· ${j.title}（${j.co || '公司未显示'}）`).join('\n') + (jobs.length > 6 ? `\n… 等共 ${jobs.length} 个` : '');
+  const greetTip = withGreet
+    ? `其中 ${withGreet} 个会用已保存/编辑的开场白，其余按「AI 开场白」开关处理`
+    : '将按「AI 开场白」开关处理（开=现场生成，关=平台默认招呼）';
+  const okGo = window.confirm(`确认投递勾选的 ${jobs.length} 个岗位？\n\n${sample}\n\n${greetTip}\n每个约 4-6 秒，会消耗沟通额度；已失效的会自动跳过。`);
+  if (!okGo) return;
+  logExpand();
+  S.sent = S.fail = S.skip = S.seen = 0; S.prog = 0; S.lastLine = null;
+  box.innerHTML = ''; paint(); autoScroll = true;
+  badge('run', '投递中');
+  setRunning(true, 'pool');
+  $('footMsg').textContent = `正在投递选中的 ${jobs.length} 个岗位…`;
+  bridge.poolApply(ids);
 }
 
 function renderPdEval(j) {
@@ -2511,6 +2596,15 @@ function initPoolUI() {
 
   $('poolEvalBtn').addEventListener('click', () => runEval([...P.sel]));
   $('poolGreetBtn').addEventListener('click', () => runGreetBatch());
+  $('poolRepBtn').addEventListener('click', () => runRep([...P.sel]));
+  $('poolApplyBtn').addEventListener('click', () => runPoolApply());
+  $('pdRepBtn').addEventListener('click', () => { if (P.curId) runRep([P.curId]); });
+  bridge.on('pool:event', ev => {
+    if (ev && ev.kind === 'rep' && ev.n) {
+      const b = $('poolRepBtn');
+      if (b && P.busy) b.textContent = `核查舆情 ${ev.i}/${ev.n}…`;
+    }
+  });
   $('pdClose').addEventListener('click', () => {
     P.curId = '';
     $('poolDetail').classList.add('hide');
