@@ -2458,6 +2458,81 @@ const ZH_COLLECT_JS = `(()=>{
   })).filter(x=>x.id&&x.title&&x.co));
 })()`;
 
+/**
+ * 智联点「立即投递」后可能弹出「请选择要投递的简历」：
+ * 选项全部从页面实时读取（在线简历 + 任意数量/任意命名的附件）→ 交给智能体按岗位/JD 选一份 →
+ * 点选（确认 is-active）→ 点「投递简历」。不勾「每次投递默认发送该简历」，不改变用户默认设置。
+ */
+async function zhPickResumeIfNeeded(cdp, job) {
+  const read = async () => {
+    try {
+      return JSON.parse((await cdp.eval(`(()=>{
+        const m=[...document.querySelectorAll('.a-modal')].find(e=>e.getBoundingClientRect().height>0 && /请选择要投递的简历/.test(e.innerText||''));
+        if(!m) return JSON.stringify({none:true});
+        const items=[...m.querySelectorAll('.a-attachment-select__item')].map(e=>({
+          name:String((e.querySelector('.attachment-name')||{}).innerText||'').trim(),
+          tip:String((e.querySelector('.attachment-tip')||{}).innerText||'').trim(),
+          online:/--online/.test(String(e.className)),
+          active:/is-active/.test(String(e.className))
+        }));
+        return JSON.stringify({none:false, items});
+      })()`)) || '{}') || {};
+    } catch { return { none: true }; }
+  };
+  let st = await read();
+  if (st.none) {
+    for (let k = 0; k < 6; k++) { await sleep(300); st = await read(); if (!st.none) break; }
+  }
+  if (st.none) return { shown: false };
+  const items = (st.items || []).filter(x => x.name).slice(0, 30);
+  if (!items.length) return { shown: false };
+
+  let choice = null;
+  try { choice = await Agt.pickResumeForJob(job || {}, items); } catch { choice = null; }
+  let idx = choice && choice.ok ? Number(choice.index) : -1;
+  if (!(Number.isInteger(idx) && idx >= 0 && idx < items.length)) {
+    idx = Math.max(0, items.findIndex(x => x.active));
+    choice = { reason: '未取得模型结果，保持当前选项', source: 'rule' };
+  }
+  const chosen = items[idx];
+
+  const clickItem = async i => {
+    await cdp.eval(`(()=>{
+      const m=[...document.querySelectorAll('.a-modal')].find(e=>e.getBoundingClientRect().height>0 && /请选择要投递的简历/.test(e.innerText||''));
+      if(!m) return;
+      const its=[...m.querySelectorAll('.a-attachment-select__item')];
+      if(its[${i}]) its[${i}].click();
+    })()`).catch(() => {});
+    await sleep(350);
+  };
+  const activeIndex = async () => {
+    try {
+      return (await cdp.eval(`(()=>{
+        const m=[...document.querySelectorAll('.a-modal')].find(e=>e.getBoundingClientRect().height>0 && /请选择要投递的简历/.test(e.innerText||''));
+        if(!m) return -1;
+        return [...m.querySelectorAll('.a-attachment-select__item')].findIndex(e=>/is-active/.test(String(e.className)));
+      })()`)) ?? -1;
+    } catch { return -1; }
+  };
+
+  await clickItem(idx);
+  if ((await activeIndex()) !== idx) await clickItem(idx);     // 没点中再点一次
+
+  const delivered = await cdp.eval(`(()=>{
+    const m=[...document.querySelectorAll('.a-modal')].find(e=>e.getBoundingClientRect().height>0 && /请选择要投递的简历/.test(e.innerText||''));
+    if(!m) return 'NO_MODAL';
+    const b=m.querySelector('.a-attachment-select__action-btn__delivery')
+      || [...m.querySelectorAll('button,a')].find(x=>/^投递简历$/.test(String(x.innerText||'').trim()));
+    if(!b) return 'NO_BTN';
+    b.click(); return 'CLICKED';
+  })()`).catch(() => 'ERR');
+  await sleep(2000);
+
+  const fromModel = choice && choice.source === 'model';
+  log(`     ${C.d('简历')} 已选「${chosen.name}」（${(choice && choice.reason) || '默认'}${fromModel ? '' : ' · 规则'}，共 ${items.length} 份${delivered === 'CLICKED' ? '' : '；提交按钮未点到'}）`);
+  return { shown: true, index: idx, name: chosen.name, count: items.length, source: fromModel ? 'model' : 'rule', delivered };
+}
+
 // 智联投递：点卡片 → 右侧详情面板 → 立即投递 → 出现「已向对方发送简历和打招呼语」即成功
 async function zhApplyOne(cdp, job) {
   const name = JSON.stringify(job.title), co = JSON.stringify(job.co);
@@ -2536,15 +2611,23 @@ async function zhApplyOne(cdp, job) {
     await sleep(2800);
   }
 
-  const res = JSON.parse(await cdp.eval(`(()=>{
-    const box=[...document.querySelectorAll('.deliver-greeting-modal__box,.deliver-greeting-modal__wrapper')].filter(e=>e.offsetParent!==null);
-    const txt=box.length?(box[0].innerText||'').replace(/\\s+/g,' '):'';
-    const msg=[...document.querySelectorAll('.a-message,.a-notification,.el-message,[class*="toast"]')]
-      .filter(e=>e.offsetParent!==null).map(e=>(e.innerText||'').trim()).join(' / ');
-    const s=document.querySelector('.job-detail-summary');
-    const btn=s?((s.querySelector('.job-detail-summary__apply')||{}).innerText||'').trim():'';
-    return JSON.stringify({greet:box.length>0, txt:txt.slice(0,120), msg:msg.slice(0,120), btn});
-  })()`) || '{}');
+  // 有多份简历时会弹「请选择要投递的简历」：按岗位让智能体选一份再提交
+  await zhPickResumeIfNeeded(cdp, job);
+
+  let res = {};
+  for (let k = 0; k < 5; k++) {
+    res = JSON.parse(await cdp.eval(`(()=>{
+      const box=[...document.querySelectorAll('.deliver-greeting-modal__box,.deliver-greeting-modal__wrapper')].filter(e=>e.offsetParent!==null);
+      const txt=box.length?(box[0].innerText||'').replace(/\\s+/g,' '):'';
+      const msg=[...document.querySelectorAll('.a-message,.a-notification,.el-message,[class*="toast"]')]
+        .filter(e=>e.offsetParent!==null).map(e=>(e.innerText||'').trim()).join(' / ');
+      const s=document.querySelector('.job-detail-summary');
+      const btn=s?((s.querySelector('.job-detail-summary__apply')||{}).innerText||'').trim():'';
+      return JSON.stringify({greet:box.length>0, txt:txt.slice(0,120), msg:msg.slice(0,120), btn});
+    })()`) || '{}');
+    if (res.greet || res.msg || /已投递|已申请/.test(res.btn || '')) break;
+    await sleep(600);
+  }
 
   // 关掉「已发送简历」弹窗，回到列表
   if (res.greet) {
@@ -2674,6 +2757,9 @@ async function zhApplyByDetail(cdp, job, opts = {}) {
     await cdp.eval(CLICK).catch(() => {});
     await sleep(2600);
   }
+
+  // 有多份简历时会弹「请选择要投递的简历」：按岗位让智能体选一份再提交
+  const resumePick = await zhPickResumeIfNeeded(cdp, job);
 
   // 成功标志：弹出「已向对方发送简历和打招呼语」
   let greet = false;
@@ -4404,6 +4490,7 @@ export const agentApi = {
   parseResume: Agt.parseResumeFile,
   profileFromResume: Agt.profileFromResume,
   generateKeywords: Agt.generateKeywords,
+  pickResume: Agt.pickResumeForJob,
   batchConvs: Agt.agentBatchConvs,
   batchSend: Agt.agentBatchSend,
   batchStop: Agt.agentBatchStop,
