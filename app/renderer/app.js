@@ -964,9 +964,8 @@ function applyTaskToForm(t) {
     if (!S.cityQueue.length) {
       S.city = '';
       $('cityCur').textContent = '未选择';
-      $('cityNote').textContent = `城市「${bad || t.city}」不可用，请重选`;
-      $('cityNote').classList.remove('hide');
-      $('cityNote').classList.add('warn');
+      setNote('cityNote', `城市「${bad || t.city}」不可用，请重选`, true);
+      toast(`历史任务里的城市「${bad || t.city}」已不可用，请重新选城市`);
     }
   }
   if (t.platform === 'boss' && t.type) S.bossType = t.type;
@@ -1691,7 +1690,7 @@ function aiBind() {
       autoSend: AI.sendMode === 1,
       autoAgreeResume: AI.agreeMode === 1,
       greetAi: AI.greetMode === 1,
-      greetChars: Number($('aiGreetChars').value) || 110,
+      greetChars: $('aiGreetChars') ? (Number($('aiGreetChars').value) || 110) : undefined,
     };
     const st = await bridge.agentCfgSave(patch);
     if (st && st.ok !== false) {
@@ -1744,11 +1743,15 @@ function aiBind() {
     }, 80);
   };
 
-  $('aiGreetChars').onchange = () => {
-    const v = Math.max(60, Math.min(Number($('aiGreetChars').value) || 110, 180));
-    $('aiGreetChars').value = v;
-    bridge.agentCfgSave({ greetChars: v });
-  };
+  // 开场白字数输入框在某些版本已移除：不能直接取元素，否则这里抛异常会让后面所有按钮
+  // （开启值守 / 立即扫描 / 抓取页面结构 / 批量发送）的绑定全部丢失 → 点了没反应
+  if ($('aiGreetChars')) {
+    $('aiGreetChars').onchange = () => {
+      const v = Math.max(60, Math.min(Number($('aiGreetChars').value) || 110, 180));
+      $('aiGreetChars').value = v;
+      bridge.agentCfgSave({ greetChars: v });
+    };
+  }
 
   $('aiStart').onclick = async () => {
     if (AI.busy) return;
@@ -1937,9 +1940,11 @@ function aiBind() {
 }
 
 async function aiInit() {
-  aiBind();
-  aiInitFold();
-  await aiRefresh(true);
+  // 之前这里没有兜底：aiBind 里任何一个元素找不到都会抛异常，
+  // 后面所有按钮（开启值守 / 扫描 / 批量发送…）静默失效且没有任何提示
+  try { aiBind(); } catch (e) { newLine('\x1b[31m[AI] 界面绑定出错：' + ((e && e.message) || e) + '\x1b[0m'); }
+  try { aiInitFold(); } catch {}
+  try { await aiRefresh(true); } catch {}
 }
 
 // 每个卡片标题都可以点一下收起/展开，状态记在本地，下次打开还是收起的
