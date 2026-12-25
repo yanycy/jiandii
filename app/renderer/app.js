@@ -2218,6 +2218,7 @@ const P = {
 };
 
 const VERDICT_CLS = { '推荐': 'good', '可投': 'ok', '慎投': 'warn', '不建议': 'bad' };
+function hasGreeting(j) { return !!(j && j.greeting && String(j.greeting.text || '').trim()); }
 function evalBadgeHtml(ev) {
   if (!ev || !ev.verdict) return '';
   const c = VERDICT_CLS[ev.verdict] || 'ok';
@@ -2249,15 +2250,68 @@ function syncSelUI() {
   if (ap) { ap.textContent = n ? `投递选中 (${n})` : '投递选中'; ap.disabled = P.busy || S.running || !n; }
   const rm = $('poolRemoveBtn');
   if (rm) { rm.textContent = n ? `删除选中 (${n})` : '删除选中'; rm.disabled = P.busy || S.running || !n; }
-  const all = $('poolSelAll');
-  if (all) {
+  const selBtn = $('poolSelBtn');
+  if (selBtn) {
     const ids = P.jobs.filter(j => j.status !== 'applied').map(j => j.id);
-    const on = ids.filter(id => P.sel.has(id)).length;
-    all.checked = ids.length > 0 && on === ids.length;
-    all.indeterminate = on > 0 && on < ids.length;
-    all.disabled = !ids.length || P.busy;
+    selBtn.disabled = !ids.length || P.busy;
+    selBtn.classList.toggle('has', n > 0);
+    const lbl = $('poolSelLabel');
+    if (lbl) lbl.textContent = n ? `已选 ${n} 项` : '批量选择';
+    if (!ids.length) closeSelMenu();
   }
   renderPdApply(P.jobs.find(j => j.id === P.curId));
+}
+
+function closeSelMenu() {
+  const w = $('poolSelWrap'), m = $('poolSelMenu');
+  if (w) w.classList.remove('open');
+  if (m) m.classList.add('hide');
+}
+
+// 批量选择菜单：按当前列表统计可选项数量
+function updateSelMenu() {
+  const list = P.jobs.filter(j => j.status !== 'applied');
+  const counts = {
+    all: list.length,
+    greet: list.filter(hasGreeting).length,
+    uneval: list.filter(j => !(j.eval && j.eval.verdict)).length,
+    norep: list.filter(j => !(j.rep && j.rep.verdict)).length,
+  };
+  $('psmAll').textContent = `(${counts.all})`;
+  $('psmGreet').textContent = `(${counts.greet})`;
+  $('psmEval').textContent = `(${counts.uneval})`;
+  $('psmRep').textContent = `(${counts.norep})`;
+  const map = { all: counts.all, greet: counts.greet, uneval: counts.uneval, norep: counts.norep };
+  document.querySelectorAll('#poolSelMenu button[data-act]').forEach(b => {
+    const act = b.dataset.act;
+    if (act === 'clear') b.disabled = P.busy || P.sel.size === 0;
+    else b.disabled = P.busy || !map[act];
+  });
+}
+
+function applySelAction(act) {
+  const list = P.jobs.filter(j => j.status !== 'applied');
+  if (act === 'clear') {
+    P.sel.clear();
+  } else {
+    let ids = [];
+    if (act === 'all') ids = list.map(j => j.id);
+    else if (act === 'greet') ids = list.filter(hasGreeting).map(j => j.id);
+    else if (act === 'uneval') ids = list.filter(j => !(j.eval && j.eval.verdict)).map(j => j.id);
+    else if (act === 'norep') ids = list.filter(j => !(j.rep && j.rep.verdict)).map(j => j.id);
+    P.sel.clear();
+    ids.forEach(id => P.sel.add(id));
+    if (!ids.length) {
+      toast(act === 'greet' ? '当前列表里还没有已生成开场白的岗位' : '当前列表没有符合条件的岗位');
+    } else {
+      toast(`已选 ${ids.length} 个岗位`);
+    }
+  }
+  document.querySelectorAll('#poolList .prow-cb').forEach(cb => {
+    if (!cb.disabled) cb.checked = P.sel.has(cb.dataset.id);
+  });
+  syncSelUI();
+  closeSelMenu();
 }
 
 function switchTab(t) {
@@ -2341,7 +2395,7 @@ function renderPool() {
     return `<div class="prow${status === 'applied' ? ' applied' : ''}${P.curId === j.id ? ' on' : ''}" data-id="${escHtml(j.id)}">
       ${cb}
       <div class="prow-main">
-        <div class="prow-t"><b>${escHtml(j.title || '（无标题）')}</b><span class="ptag plat">${plat}</span>${j.isIntern ? '<span class="ptag intern">实习</span>' : ''}</div>
+        <div class="prow-t"><b>${escHtml(j.title || '（无标题）')}</b><span class="ptag plat">${plat}</span>${j.isIntern ? '<span class="ptag intern">实习</span>' : ''}${hasGreeting(j) ? '<span class="ptag greet">开场白</span>' : ''}</div>
         <div class="prow-s">${escHtml(sub)}</div>
       </div>
       <div class="prow-r">${repBadgeHtml(j.rep)}${evalBadgeHtml(j.eval)}${jdTag}${stTag}</div>
@@ -2938,14 +2992,27 @@ function initPoolUI() {
     const row = e.target && e.target.closest ? e.target.closest('.prow') : null;
     if (row && row.dataset.id) openPoolJob(row.dataset.id);
   });
-  $('poolSelAll').addEventListener('change', () => {
-    const on = $('poolSelAll').checked;
-    const ids = P.jobs.filter(j => j.status !== 'applied').map(j => j.id);
-    if (on) ids.forEach(id => P.sel.add(id)); else ids.forEach(id => P.sel.delete(id));
-    document.querySelectorAll('#poolList .prow-cb').forEach(cb => {
-      if (!cb.disabled) cb.checked = P.sel.has(cb.dataset.id);
-    });
-    syncSelUI();
+  // 批量选择下拉：全选 / 选择已生成开场白 / 未评估 / 未查舆情 / 清空
+  $('poolSelBtn').addEventListener('click', e => {
+    e.stopPropagation();
+    const menu = $('poolSelMenu');
+    if (menu.classList.contains('hide')) {
+      updateSelMenu();
+      $('poolSelWrap').classList.add('open');
+      menu.classList.remove('hide');
+    } else closeSelMenu();
+  });
+  $('poolSelMenu').addEventListener('click', e => {
+    const b = e.target && e.target.closest ? e.target.closest('button[data-act]') : null;
+    if (!b || b.disabled) return;
+    applySelAction(b.dataset.act);
+  });
+  document.addEventListener('click', e => {
+    const w = $('poolSelWrap');
+    if (w && !w.contains(e.target)) closeSelMenu();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeSelMenu();
   });
 
   $('poolEvalBtn').addEventListener('click', () => runEval([...P.sel]));

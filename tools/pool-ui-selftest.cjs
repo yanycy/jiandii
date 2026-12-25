@@ -118,10 +118,16 @@ app.whenReady().then(async () => {
   r = await js(`const cb = document.querySelector('#poolList .prow-cb[data-id="j1"]'); cb.click(); await new Promise(x=>setTimeout(x,80));
     return { sel: [...P.sel], ev: $('poolEvalBtn').textContent, dis: $('poolEvalBtn').disabled, open: !$('poolDetail').classList.contains('hide') };`);
   ck('勾选 j1：按钮变 AI 评估 (1) 且不打开详情', r.sel.length === 1 && r.sel[0] === 'j1' && r.ev === 'AI 评估 (1)' && !r.dis && !r.open, r);
-  r = await js(`$('poolSelAll').checked = true; $('poolSelAll').dispatchEvent(new Event('change')); await new Promise(x=>setTimeout(x,80));
-    return { n: P.sel.size, ev: $('poolEvalBtn').textContent, gr: $('poolGreetBtn').textContent, cbs: [...document.querySelectorAll('#poolList .prow-cb')].filter(x=>x.checked).length };`);
-  ck('全选未投递岗位（3 个）', r.n === 3 && r.ev === 'AI 评估 (3)' && r.gr === '生成开场白 (3)' && r.cbs === 3, r);
-  await js(`$('poolSelAll').checked=false; $('poolSelAll').dispatchEvent(new Event('change')); document.querySelector('#poolList .prow-cb[data-id="j1"]').click(); document.querySelector('#poolList .prow-cb[data-id="j2"]').click(); await new Promise(x=>setTimeout(x,80));`);
+  r = await js(`$('poolSelBtn').click(); await new Promise(x=>setTimeout(x,60));
+    const menuOpen = !$('poolSelMenu').classList.contains('hide');
+    const cnts = [$('psmAll').textContent, $('psmGreet').textContent];
+    document.querySelector('#poolSelMenu [data-act="all"]').click(); await new Promise(x=>setTimeout(x,80));
+    return { n: P.sel.size, ev: $('poolEvalBtn').textContent, gr: $('poolGreetBtn').textContent,
+      cbs: [...document.querySelectorAll('#poolList .prow-cb')].filter(x=>x.checked).length,
+      menuOpen, cnts, label: $('poolSelLabel').textContent, menuClosed: $('poolSelMenu').classList.contains('hide') };`);
+  ck('批量选择 → 全选当前列表（3 个）', r.menuOpen && r.menuClosed && r.cnts[0] === '(3)' && r.cnts[1] === '(0)' && r.n === 3 && r.ev === 'AI 评估 (3)' && r.gr === '生成开场白 (3)' && r.cbs === 3 && r.label === '已选 3 项', r);
+  await js(`$('poolSelBtn').click(); await new Promise(x=>setTimeout(x,50)); document.querySelector('#poolSelMenu [data-act="clear"]').click(); await new Promise(x=>setTimeout(x,60));
+    document.querySelector('#poolList .prow-cb[data-id="j1"]').click(); document.querySelector('#poolList .prow-cb[data-id="j2"]').click(); await new Promise(x=>setTimeout(x,80));`);
 
   // 10) AI 评估
   r = await js(`$('poolEvalBtn').click(); await new Promise(x=>setTimeout(x,600));
@@ -146,6 +152,20 @@ app.whenReady().then(async () => {
     const j1 = P.jobs.find(x=>x.id==='j1');
     return { st1, saved: j1.greeting && j1.greeting.text.endsWith('（改过）'), ed: j1.greeting && j1.greeting.edited, st2: $('pdGreetState').textContent };`);
   ck('编辑后保存：标记已编辑', r.st1.includes('有改动') && r.saved && r.ed && r.st2.includes('已编辑'), r);
+
+  // 12.5) 批量选择 → 选择已生成开场白（只有 j1 有，且要替换原来的勾选）
+  r = await js(`$('poolSelBtn').click(); await new Promise(x=>setTimeout(x,60));
+    const menuOpen = !$('poolSelMenu').classList.contains('hide');
+    const greetCnt = $('psmGreet').textContent;
+    document.querySelector('#poolSelMenu [data-act="greet"]').click(); await new Promise(x=>setTimeout(x,120));
+    return { menuOpen, greetCnt, sel: [...P.sel], label: $('poolSelLabel').textContent,
+      greetTag: !!document.querySelector('#poolList .prow[data-id="j1"] .ptag.greet'),
+      cbs: [...document.querySelectorAll('#poolList .prow-cb')].filter(x=>x.checked).map(x=>x.dataset.id),
+      menuClosed: $('poolSelMenu').classList.contains('hide') };`);
+  ck('批量选择 → 选择已生成开场白（只选有开场白的，替换原勾选）',
+    r.menuOpen && r.menuClosed && r.greetCnt === '(1)' && r.sel.length === 1 && r.sel[0] === 'j1'
+      && r.cbs.length === 1 && r.cbs[0] === 'j1' && r.label === '已选 1 项' && r.greetTag, r);
+  await js(`document.querySelector('#poolList .prow-cb[data-id="j2"]').click(); await new Promise(x=>setTimeout(x,80));`);
 
   // 13) 公司舆情：勾选 j1/j2 底部按钮 → 徽标 + 详情卡片
   r = await js(`return { btn: $('poolRepBtn').textContent, dis: $('poolRepBtn').disabled, apply: $('poolApplyBtn').textContent, applyDis: $('poolApplyBtn').disabled };`);
@@ -288,7 +308,7 @@ app.whenReady().then(async () => {
       && r.rows === 2 && !r.hasJ3 && r.detailHidden, r);
 
   // 21) 删除：勾选批量删
-  r = await js(`$('poolSelAll').checked = true; $('poolSelAll').dispatchEvent(new Event('change')); await new Promise(x=>setTimeout(x,120));
+  r = await js(`$('poolSelBtn').click(); await new Promise(x=>setTimeout(x,50)); document.querySelector('#poolSelMenu [data-act="all"]').click(); await new Promise(x=>setTimeout(x,120));
     const before = { n: P.sel.size, btn: $('poolRemoveBtn').textContent, dis: $('poolRemoveBtn').disabled };
     $('poolRemoveBtn').click(); await new Promise(x=>setTimeout(x,160));
     const modalOpen = !$('confirmModal').classList.contains('hide');

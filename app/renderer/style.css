@@ -1231,3 +1231,49 @@ html[data-theme="light"] .mbox{box-shadow:0 26px 60px -28px rgba(30,48,60,.35)}
 .ac-text{font-size:12.5px;color:var(--txt2);line-height:1.8}
 .ac-text b{color:var(--txt);font-weight:600}
 .ac-del{margin-top:8px;font-size:11.5px;color:var(--txt3);line-height:1.7}
+
+/* ================= 岗位池工具栏重排（筛选行 + 批量操作行） ================= */
+.poolbar{display:flex;flex-direction:column;align-items:stretch;gap:9px;padding:10px 14px 11px;flex-wrap:nowrap}
+.pbrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.pbact{gap:7px}
+.psearch{position:relative;display:flex;align-items:center;flex:none}
+.psearch svg{position:absolute;left:9px;color:var(--txt3);pointer-events:none}
+.psearch input{height:30px;width:188px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--txt);padding:0 10px 0 28px;font-size:12px;outline:none;font-family:inherit;transition:border-color .15s,box-shadow .15s}
+.psearch input::placeholder{color:var(--txt3)}
+.psearch input:focus{border-color:var(--acc);box-shadow:var(--glow)}
+.poolbar .pselect{height:30px;border-radius:9px;padding:0 8px;background:var(--panel);flex:none}
+.poolbar .pselect:focus{border-color:var(--acc);outline:none}
+.poolbar .pchk{padding:5px 8px;border-radius:8px;border:1px solid transparent;transition:.15s;flex:none}
+.poolbar .pchk:hover{background:var(--panel2);border-color:var(--line)}
+.poolbar .pcount{font-size:11px;color:var(--txt3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.poolbar .ghost{height:28px;padding:0 11px;font-size:11.5px;border-radius:8px}
+.poolbar .ghost:not(:disabled):hover{background:var(--panel2);border-color:var(--line2)}
+.poolbar .poolapply:not(:disabled){background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;border-color:transparent;font-weight:600}
+.poolbar .poolapply:not(:disabled):hover{filter:brightness(1.04);color:#fff}
+.poolbar .poolremove:not(:disabled):hover{background:rgba(240,115,111,.1);border-color:var(--err);color:var(--err)}
+
+/* 批量选择下拉 */
+.pselwrap{position:relative;flex:none}
+.pselbtn{height:28px;padding:0 9px 0 11px;border-radius:8px;border:1px solid var(--line2);background:var(--panel);color:var(--txt2);font-size:11.5px;font-family:inherit;cursor:pointer;display:inline-flex;align-items:center;gap:5px;transition:.15s}
+.pselbtn:hover{border-color:var(--acc);color:var(--acc);background:var(--acc-bg)}
+.pselbtn.has{border-color:var(--acc);color:var(--acc);background:var(--acc-bg);font-weight:600}
+.pselbtn:disabled{opacity:.45;cursor:not-allowed}
+.pselbtn .caret{opacity:.75;transition:transform .15s}
+.pselwrap.open .pselbtn{border-color:var(--acc);color:var(--acc);background:var(--acc-bg)}
+.pselwrap.open .pselbtn .caret{transform:rotate(180deg)}
+.pselmenu{position:absolute;top:calc(100% + 6px);left:0;z-index:40;min-width:218px;padding:5px;border:1px solid var(--line2);border-radius:12px;background:var(--panel);box-shadow:var(--shadow);display:flex;flex-direction:column;gap:1px}
+.pselmenu.hide{display:none}
+.pselmenu button{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;border:0;background:transparent;color:var(--txt);font-family:inherit;font-size:12px;padding:8px 9px;border-radius:8px;cursor:pointer;text-align:left;transition:background .12s}
+.pselmenu button:hover{background:var(--panel2)}
+.pselmenu button:disabled{opacity:.42;cursor:not-allowed}
+.pselmenu button em{font-style:normal;font-size:11px;color:var(--txt3);font-variant-numeric:tabular-nums}
+.pselmenu .pselsep{height:1px;background:var(--line);margin:4px 6px}
+.pselmenu .pclear{color:var(--txt2)}
+.pselmenu .pclear:hover{color:var(--err);background:rgba(240,115,111,.1)}
+.pbsep{width:1px;height:18px;background:var(--line);flex:none;margin:0 1px}
+.ptag.greet{color:var(--acc);border-color:var(--acc);background:var(--acc-bg)}
+
+/* 列表卡片更柔和一点 */
+.prow{border-radius:12px;padding:10px 12px;box-shadow:0 1px 2px rgba(20,30,50,.03)}
+.prow.on{box-shadow:0 0 0 3px var(--acc-bg)}
+.poollist{padding:12px 14px 22px}

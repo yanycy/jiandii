@@ -246,26 +246,48 @@
 
     <div class="pane" id="panePool">
       <div class="poolbar">
-        <input class="pinput" id="poolSearch" placeholder="搜岗位 / 公司" autocomplete="off" spellcheck="false">
-        <select class="pselect" id="poolPlat">
-          <option value="">全部平台</option>
-          <option value="boss">BOSS</option>
-          <option value="zh">智联</option>
-          <option value="nk">牛客</option>
-          <option value="lp">猎聘</option>
-        </select>
-        <select class="pselect" id="poolCity"><option value="">全部城市</option></select>
-        <label class="pchk"><input type="checkbox" id="poolOnlyJd"> 只看有 JD</label>
-        <label class="pchk"><input type="checkbox" id="poolShowApplied"> 显示已投递</label>
-        <label class="pchk"><input type="checkbox" id="poolSelAll"> 全选</label>
-        <button class="ghost sm" id="poolEvalBtn" disabled>AI 评估</button>
-        <button class="ghost sm" id="poolGreetBtn" disabled>生成开场白</button>
-        <button class="ghost sm" id="poolRepBtn" disabled>核查舆情</button>
-        <button class="ghost sm poolapply" id="poolApplyBtn" disabled>投递选中</button>
-        <button class="ghost sm poolremove" id="poolRemoveBtn" disabled>删除选中</button>
-        <span class="pcount" id="poolCount"></span>
-        <span class="pgrow"></span>
-        <button class="ghost sm" id="poolRefresh">刷新</button>
+        <div class="pbrow pbfilter">
+          <div class="psearch">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20.5 20.5l-4-4"></path></svg>
+            <input id="poolSearch" placeholder="搜岗位 / 公司" autocomplete="off" spellcheck="false">
+          </div>
+          <select class="pselect" id="poolPlat">
+            <option value="">全部平台</option>
+            <option value="boss">BOSS</option>
+            <option value="zh">智联</option>
+            <option value="nk">牛客</option>
+            <option value="lp">猎聘</option>
+          </select>
+          <select class="pselect" id="poolCity"><option value="">全部城市</option></select>
+          <label class="pchk"><input type="checkbox" id="poolOnlyJd"> 只看有 JD</label>
+          <label class="pchk"><input type="checkbox" id="poolShowApplied"> 显示已投递</label>
+          <span class="pgrow"></span>
+          <span class="pcount" id="poolCount"></span>
+          <button class="ghost sm" id="poolRefresh">刷新</button>
+        </div>
+        <div class="pbrow pbact">
+          <div class="pselwrap" id="poolSelWrap">
+            <button class="pselbtn" id="poolSelBtn" type="button">
+              <span id="poolSelLabel">批量选择</span>
+              <svg class="caret" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+            </button>
+            <div class="pselmenu hide" id="poolSelMenu">
+              <button type="button" data-act="all"><span>全选当前列表</span><em id="psmAll"></em></button>
+              <button type="button" data-act="greet"><span>选择已生成开场白</span><em id="psmGreet"></em></button>
+              <button type="button" data-act="uneval"><span>选择未评估</span><em id="psmEval"></em></button>
+              <button type="button" data-act="norep"><span>选择未查舆情</span><em id="psmRep"></em></button>
+              <div class="pselsep"></div>
+              <button type="button" data-act="clear" class="pclear"><span>清空选择</span></button>
+            </div>
+          </div>
+          <span class="pbsep"></span>
+          <button class="ghost sm" id="poolEvalBtn" disabled>AI 评估</button>
+          <button class="ghost sm" id="poolGreetBtn" disabled>生成开场白</button>
+          <button class="ghost sm" id="poolRepBtn" disabled>核查舆情</button>
+          <span class="pgrow"></span>
+          <button class="ghost sm poolremove" id="poolRemoveBtn" disabled>删除选中</button>
+          <button class="ghost sm poolapply" id="poolApplyBtn" disabled>投递选中</button>
+        </div>
       </div>
       <div class="poolbody">
         <div class="poollist" id="poolList"></div>
