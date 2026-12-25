@@ -1,4 +1,4 @@
-// 自测：值守页按钮（开启值守 / 立即扫描 / 抓取页面结构）能正常绑定并触发 IPC
+// 自测：值守页按钮绑定 + 试运行已移除 + 需要你确认 / 对话学习 卡片
 const { app, BrowserWindow } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -10,7 +10,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 
 app.whenReady().then(async () => {
   const win = new BrowserWindow({
-    show: false, width: 1080, height: 800,
+    show: false, width: 1180, height: 900,
     webPreferences: { preload: path.join(ROOT, 'tools', 'ai-bind-preload.js'), contextIsolation: false, sandbox: false, nodeIntegration: false, zoomFactor: 1 },
   });
   const errors = [];
@@ -20,38 +20,97 @@ app.whenReady().then(async () => {
 
   const js = expr => win.webContents.executeJavaScript(expr).catch(e => { console.log('JS-ERR:', e.message); return null; });
   let pass = 0, fail = 0;
-  const ck = (name, ok, extra) => { if (ok) { pass++; console.log('  ✔ ' + name); } else { fail++; console.log('  ✘ ' + name + (extra ? ' → ' + JSON.stringify(extra).slice(0, 200) : '')); } };
+  const ck = (name, ok, extra) => { if (ok) { pass++; console.log('  ✔ ' + name); } else { fail++; console.log('  ✘ ' + name + (extra !== undefined ? ' → ' + JSON.stringify(extra).slice(0, 240) : '')); } };
+
+  // 试运行入口已删除
+  const gone = await js(`({
+    subBtn: [...document.querySelectorAll('.aisub button')].map(b=>b.textContent.trim()),
+    hasSec: !!$('aiTestSec'), hasBatch: !!$('aiBatchSend'),
+  })`);
+  ck('试运行子页签与区块已删除', gone && !gone.subBtn.includes('试运行') && gone.subBtn.length === 2 && !gone.hasSec && !gone.hasBatch, gone);
 
   // 切到智能体 → 值守与设置
   await js(`(async () => {
     document.querySelector('.tabs button[data-tab="ai"]').click();
     document.querySelector('.aisub button[data-ai="run"]').click();
-    await new Promise(r => setTimeout(r, 300));
+    await new Promise(r => setTimeout(r, 400));
   })()`);
 
-  const h = await js(`typeof $('aiStart').onclick === 'function'`);
-  ck('开启值守按钮已绑定 onclick', h === true, h);
+  // 原有按钮绑定
+  const h = await js(`typeof $('aiStart').onclick === 'function' && typeof $('aiScan').onclick === 'function'`);
+  ck('开启值守 / 扫描 按钮已绑定', h === true, h);
 
   const r = await js(`(async () => {
     $('aiStart').click();
     await new Promise(r => setTimeout(r, 250));
-    return { calls: window.__aiCalls.start, toast: $('toast').textContent, label: $('aiStart').textContent };
+    return { calls: window.__aiCalls.start, toast: $('toast').textContent };
   })()`);
   ck('点击开启值守触发 agentStart 并有提示', r && r.calls === 1 && /值守已开启/.test(r.toast), r);
 
-  const r2 = await js(`(async () => {
-    $('aiScan').click();
-    await new Promise(r => setTimeout(r, 250));
-    return { calls: window.__aiCalls.scan, toast: $('toast').textContent };
-  })()`);
-  ck('点击立即扫描触发 agentScan', r2 && r2.calls === 1, r2);
+  // 需要你确认：渲染 + 发送 + 忽略
+  const p = await js(`({
+    card: !!$('aiPendingCard'),
+    items: document.querySelectorAll('#aiPendingList .penditem').length,
+    name: document.querySelector('#aiPendingList .pendhead b')?.textContent,
+    q: document.querySelector('#aiPendingList .pendq')?.textContent,
+    draft: document.querySelector('#aiPendingList .pendtext')?.value,
+    badge: $('aiTabBadge')?.textContent, badgeHidden: $('aiTabBadge')?.classList.contains('hide'),
+    hint: $('aiPendingHint')?.textContent,
+  })`);
+  ck('需要你确认卡片渲染（HR/问题/建议草稿/角标）',
+    p && p.card && p.items === 1 && p.name === '陈女士' && p.q.includes('面试') && p.draft.includes('明天下午')
+      && p.badge === '1' && p.badgeHidden === false && /1 条待确认/.test(p.hint), p);
 
-  const r3 = await js(`(async () => {
-    $('aiDiag').click();
-    await new Promise(r => setTimeout(r, 250));
-    return { calls: window.__aiCalls.diag };
+  const ps = await js(`(async () => {
+    const ta = document.querySelector('#aiPendingList .pendtext');
+    ta.value = '明天下午 3 点可以的，麻烦发下地址';
+    document.querySelector('#aiPendingList .pend-send').click();
+    await new Promise(r => setTimeout(r, 600));
+    return { calls: window.__aiCalls.pendingSend, toast: $('toast').textContent,
+      items: document.querySelectorAll('#aiPendingList .penditem').length, badgeHidden: $('aiTabBadge').classList.contains('hide') };
   })()`);
-  ck('点击抓取页面结构触发 agentDiag', r3 && r3.calls === 1, r3);
+  ck('改好建议后点发送：带 id 与文本调用 agentPendingSend，发完列表清空',
+    ps && ps.calls.length === 1 && ps.calls[0].id === 'p1' && ps.calls[0].text === '明天下午 3 点可以的，麻烦发下地址'
+      && ps.items === 0 && ps.badgeHidden === true, ps);
+
+  // 发送失败的提示 + 忽略
+  const pd = await js(`(async () => {
+    window.__setPending([{ id: 'p-fail', name: '李先生', job: '前端实习', msg: '能来面试吗', question: '面试时间确认', draft: '可以的' }]);
+    await aiRefresh(true);
+    await new Promise(r => setTimeout(r, 300));
+    const failText = document.querySelector('#aiPendingList .pendtext').value;
+    document.querySelector('#aiPendingList .pend-send').click();
+    await new Promise(r => setTimeout(r, 500));
+    const tip = document.querySelector('#aiPendingList .pendtip')?.textContent || '';
+    const stillThere = document.querySelectorAll('#aiPendingList .penditem').length;
+    document.querySelector('#aiPendingList .pend-skip').click();
+    await new Promise(r => setTimeout(r, 500));
+    return { failText, tip, stillThere, dismiss: window.__aiCalls.pendingDismiss, items: document.querySelectorAll('#aiPendingList .penditem').length };
+  })()`);
+  ck('发送失败保留该项并显示原因；点忽略调用 agentPendingDismiss 并移除',
+    pd && pd.failText === '可以的' && /打开会话失败/.test(pd.tip) && pd.stillThere === 1
+      && pd.dismiss.includes('p-fail') && pd.items === 0, pd);
+
+  // 对话学习卡片
+  const l = await js(`({
+    hint: $('aiLearnHint')?.textContent,
+    text: $('aiLearnOut')?.textContent,
+    btn: !!$('aiLearnNow'),
+  })`);
+  ck('对话学习卡片展示经验卡与统计', l && /已从 6 段对话自动总结/.test(l.hint) && l.text.includes('我的口吻') && l.btn, l);
+  const lr = await js(`(async () => {
+    $('aiLearnNow').click();
+    await new Promise(r => setTimeout(r, 600));
+    return { calls: window.__aiCalls.learnNow, toast: $('toast').textContent, label: $('aiLearnNow').textContent };
+  })()`);
+  ck('点立即总结调用 agentLearnNow 并提示', lr && lr.calls === 1 && /经验卡/.test(lr.toast) && lr.label === '立即总结', lr);
+
+  const r2 = await js(`(async () => {
+    $('aiScan').click(); $('aiDiag').click();
+    await new Promise(r => setTimeout(r, 300));
+    return { scan: window.__aiCalls.scan, diag: window.__aiCalls.diag };
+  })()`);
+  ck('立即扫描 / 抓取页面结构仍可触发', r2 && r2.scan === 1 && r2.diag === 1, r2);
 
   ck('加载与点击过程无控制台报错', errors.length === 0, errors.slice(0, 3));
 

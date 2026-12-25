@@ -4501,6 +4501,9 @@ export const agentApi = {
   scanOnce: Agt.agentScanOnce,
   diag: Agt.agentDiag,
   status: Agt.agentWatchStatus,
+  pendingSend: Agt.agentPendingSend,
+  pendingDismiss: Agt.agentPendingDismiss,
+  learnNow: Agt.agentLearnNow,
 };
 
 /**

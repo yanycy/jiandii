@@ -1011,6 +1011,15 @@ ipcMain.handle('agent:start', async () => { try { return await AGENT.start(); } 
 ipcMain.handle('agent:stop', () => { try { return AGENT.stop(); } catch (e) { return { ok: false, msg: e.message }; } });
 ipcMain.handle('agent:scan', () => AGENT.scanOnce());
 ipcMain.handle('agent:diag', () => AGENT.diag());
+ipcMain.handle('agent:pendingSend', async (e, id, text) => {
+  try { return await AGENT.pendingSend(id, text); } catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
+});
+ipcMain.handle('agent:pendingDismiss', (e, id) => {
+  try { return AGENT.pendingDismiss(id); } catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
+});
+ipcMain.handle('agent:learnNow', async (e, force) => {
+  try { return await AGENT.learnNow(!!force); } catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
+});
 // 用整份简历 + 结构化档案生成检索关键词（任何专业通用）
 ipcMain.handle('agent:generateKeywords', async () => {
   try { return await AGENT.generateKeywords(); } catch (e) { return { ok: false, msg: e.message }; }

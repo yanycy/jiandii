@@ -1277,3 +1277,23 @@ html[data-theme="light"] .mbox{box-shadow:0 26px 60px -28px rgba(30,48,60,.35)}
 .prow{border-radius:12px;padding:10px 12px;box-shadow:0 1px 2px rgba(20,30,50,.03)}
 .prow.on{box-shadow:0 0 0 3px var(--acc-bg)}
 .poollist{padding:12px 14px 22px}
+
+/* ================= 智能体 · 需要你确认 / 对话学习 ================= */
+.tabbadge{margin-left:5px;display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--err);color:#fff;font-size:10px;font-weight:600;line-height:1;vertical-align:1px}
+.tabbadge.hide{display:none}
+#aiPendingList{display:flex;flex-direction:column;gap:8px}
+.penditem{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:10px 12px}
+.pendhead{display:flex;align-items:center;gap:8px;margin-bottom:4px;min-width:0}
+.pendhead b{font-size:12.5px;color:var(--txt);flex:none}
+.pendjob{font-size:11px;color:var(--txt3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pendmsg{font-size:11.5px;color:var(--txt3);line-height:1.6;margin-bottom:4px}
+.pendq{font-size:12.5px;color:var(--txt);font-weight:500;line-height:1.6;margin-bottom:6px}
+.pendq::before{content:'要确认：';color:var(--warn);font-weight:600}
+.pendtext{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;background:var(--bg2);color:var(--txt);font-size:12px;line-height:1.6;font-family:inherit;padding:7px 9px;resize:vertical;outline:none;min-height:52px}
+.pendtext:focus{border-color:var(--acc)}
+.pendbar{display:flex;align-items:center;gap:8px;margin-top:7px;flex-wrap:wrap}
+.pendbar .primary,.pendbar .ghost{width:auto;height:28px;padding:0 14px;font-size:11.5px;border-radius:8px;flex:none;cursor:pointer;font-family:inherit}
+.pendbar .primary{border:0;background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;font-weight:600}
+.pendbar .primary:disabled{opacity:.55;cursor:not-allowed}
+.pdempty{font-size:11.5px;color:var(--txt3)}
+.ailearn{white-space:pre-wrap;font-size:12px;line-height:1.75;color:var(--txt2);background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:9px 11px;max-height:220px;overflow-y:auto}

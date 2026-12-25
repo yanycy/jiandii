@@ -1370,7 +1370,7 @@ async function checkUpdates() {
 }
 
 /* ---------------- 智能体 ---------------- */
-const AI = { state: null, kb: null, loaded: false, sendMode: 1, agreeMode: 1, greetMode: 0, busy: false };
+const AI = { state: null, kb: null, loaded: false, sendMode: 1, agreeMode: 1, greetMode: 0, busy: false, pendingCount: null };
 
 // 关键词输入框下的提示只在「AI 生成」时出现，平时整行不占位
 function kwTip(t) {
@@ -1381,6 +1381,42 @@ function kwTip(t) {
 }
 
 // 智能体动作统一进底部运行日志，不再单独开面板
+
+function renderAiPending(list) {
+  const box = $('aiPendingList'), hint = $('aiPendingHint'), badge = $('aiTabBadge');
+  const items = Array.isArray(list) ? list : [];
+  if (badge) {
+    badge.textContent = items.length > 99 ? '99+' : String(items.length);
+    badge.classList.toggle('hide', !items.length);
+  }
+  if (hint) hint.textContent = items.length ? `${items.length} 条待确认 · 改完点发送即可` : '有需要你拍板的问题时会出现在这里';
+  const prev = AI.pendingCount;
+  AI.pendingCount = items.length;
+  if (prev !== null && items.length > prev) toast(`有 ${items.length} 条 HR 消息需要你确认`);
+  if (!box) return;
+  if (!items.length) { box.innerHTML = '<div class="pdempty">暂无待确认的问题</div>'; return; }
+  box.innerHTML = items.map(it => {
+    const id = escHtml(it.id || '');
+    return `<div class="penditem" data-id="${id}">
+      <div class="pendhead"><b>${escHtml(it.name || 'HR')}</b>${it.job ? `<span class="pendjob">${escHtml(it.job)}</span>` : ''}</div>
+      <div class="pendmsg">HR：${escHtml(it.msg || '')}</div>
+      <div class="pendq">${escHtml(it.question || '需要你确认一下')}</div>
+      <textarea class="pendtext" rows="2" spellcheck="false" placeholder="直接写你要回给他的话（可改上面的建议）">${escHtml(it.draft || '')}</textarea>
+      <div class="pendbar"><button class="primary sm pend-send">发送</button><button class="ghost sm pend-skip">忽略</button><span class="hint pendtip"></span></div>
+    </div>`;
+  }).join('');
+}
+
+function renderAiLearn(l) {
+  const out = $('aiLearnOut'), hint = $('aiLearnHint');
+  const count = Number(l && l.count) || 0;
+  if (hint) {
+    let t = count ? `已从 ${count} 段对话自动总结` : '聊天中自动积累经验，让回复更像本人';
+    if (l && l.at) { const d = new Date(l.at); t += ` · 最近 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
+    hint.textContent = t;
+  }
+  if (out) out.textContent = (l && l.text && String(l.text).trim()) || '还没有足够的对话样本：值守回复几条，或点右上「立即总结」后这里会出现经验卡。';
+}
 
 function aiSetState(st) {
   if (!st || st.ok === false) return;
@@ -1429,6 +1465,8 @@ function aiSetState(st) {
   AI.agreeMode = st.autoAgreeResume === false ? 0 : 1;
   const agreeChips = $('aiAgreeMode');
   if (agreeChips) agreeChips.querySelectorAll('button').forEach(b => b.classList.toggle('on', Number(b.dataset.agree) === AI.agreeMode));
+  renderAiPending(st.pending || []);
+  renderAiLearn(st.learned || {});
 }
 
 function aiFillCfg(st) {
@@ -1571,7 +1609,6 @@ function aiBind() {
       const k = b.dataset.ai;
       $('aiKb').classList.toggle('hide', k !== 'kb');
       $('aiRun').classList.toggle('hide', k !== 'run');
-      $('aiTestSec').classList.toggle('hide', k !== 'test');
     };
   });
 
@@ -1799,138 +1836,52 @@ function aiBind() {
     b.textContent = '抓取页面结构';
   };
 
-  $('aiTestRun').onclick = async () => {
-    const text = $('aiTestInput').value.trim();
-    if (!text) { toast('先输入一条消息'); return; }
-    const b = $('aiTestRun');
-    b.disabled = true;
-    b.textContent = '生成中…';
-    $('aiTestTip').textContent = '';
-    const r = await bridge.agentTry(text);
-    const out = $('aiTestOut');
-    if (r && r.ok) {
-      out.textContent = r.reply;
-      out.classList.remove('hide');
-      $('aiTestTip').textContent = `${r.reply.length} 字`;
-    } else {
-      out.classList.add('hide');
-      $('aiTestTip').textContent = (r && r.msg) || '生成失败';
-    }
-    b.disabled = false;
-    b.textContent = '生成回复';
-  };
-
-  // ---------- 试运行 · 从消息列表勾选 HR，批量发送自定义消息 ----------
-  const B = { convs: [], picked: new Set(), busy: false };
-  const escAttr = s => esc(String(s == null ? '' : s)).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-  const pickedNames = () => B.convs.filter(c => B.picked.has(c.name)).map(c => c.name).slice(0, 10);
-  const syncBatchTip = () => {
-    $('aiBatchTip').textContent = B.convs.length
-      ? `共 ${B.convs.length} 位 · 已选 ${pickedNames().length}/10`
-      : '';
-  };
-  function renderBatch() {
-    const box = $('aiBatchList');
-    if (!B.convs.length) {
-      box.innerHTML = '<div class="hint">点「获取消息列表」后，在这里勾选要发送的 HR</div>';
-      syncBatchTip();
-      return;
-    }
-    box.innerHTML = B.convs.map((c, i) => {
-      const on = B.picked.has(c.name);
-      const nm = esc(c.name);
-      const av = c.avatar
-        ? `<img src="${escAttr(c.avatar)}" alt="" referrerpolicy="no-referrer">`
-        : `<span class="bn">${nm.slice(0, 1)}</span>`;
-      return `<label class="aibatchitem${on ? ' on' : ''}">`
-        + `<input type="checkbox" data-i="${i}" ${on ? 'checked' : ''}>`
-        + `${av}<span class="bn">${nm}</span></label>`;
-    }).join('');
-    syncBatchTip();
+  // 需要你确认：发送 / 忽略（事件委托，列表随状态刷新重绘）
+  if ($('aiPendingList')) {
+    $('aiPendingList').addEventListener('click', async e => {
+      const item = e.target && e.target.closest ? e.target.closest('.penditem') : null;
+      if (!item) return;
+      const id = item.dataset.id;
+      const tip = item.querySelector('.pendtip');
+      const btnSend = e.target.closest('.pend-send');
+      if (btnSend) {
+        const ta = item.querySelector('.pendtext');
+        const text = String((ta && ta.value) || '').trim();
+        if (!text) { if (tip) tip.textContent = '先写要回复的内容'; return; }
+        btnSend.disabled = true;
+        btnSend.textContent = '发送中…';
+        if (tip) tip.textContent = '正在打开会话并发送…';
+        try {
+          const r = await bridge.agentPendingSend(id, text);
+          if (r && r.ok) { toast(`已发送给「${(r && r.name) || ''}」`); aiRefresh(); return; }
+          if (tip) tip.textContent = (r && r.msg) || '发送失败';
+          toast((r && r.msg) || '发送失败');
+        } catch (err) { if (tip) tip.textContent = err.message || '发送失败'; }
+        btnSend.disabled = false;
+        btnSend.textContent = '发送';
+      } else if (e.target.closest('.pend-skip')) {
+        const r = await bridge.agentPendingDismiss(id);
+        if (r && r.ok) { toast('已忽略这条（不会再自动回复它）'); aiRefresh(); }
+        else toast((r && r.msg) || '操作失败');
+      }
+    });
   }
-  $('aiBatchList').addEventListener('change', e => {
-    const cb = e.target.closest('input[type="checkbox"]');
-    if (!cb) return;
-    const c = B.convs[Number(cb.dataset.i)];
-    if (!c) return;
-    if (cb.checked) {
-      if (!B.picked.has(c.name) && B.picked.size >= 10) {
-        cb.checked = false;
-        toast('一次最多选 10 位 HR');
-        return;
-      }
-      B.picked.add(c.name);
-    } else B.picked.delete(c.name);
-    cb.closest('.aibatchitem').classList.toggle('on', cb.checked);
-    syncBatchTip();
-  });
-  $('aiBatchLoad').onclick = async () => {
-    const b = $('aiBatchLoad');
-    if (b.disabled) return;
-    b.disabled = true;
-    b.textContent = '获取中…';
-    try {
-      const r = await bridge.agentBatchConvs();
-      if (r && r.ok) {
-        B.convs = r.convs || [];
-        B.picked = new Set();
-        renderBatch();
-        toast(`已获取 ${B.convs.length} 位 HR，勾选头像后可发送`);
-      } else {
-        $('aiBatchTip').textContent = (r && r.msg) || '获取失败';
-        toast((r && r.msg) || '获取失败');
-      }
-    } catch (e) { toast(e.message || '获取失败'); }
-    finally { b.disabled = false; b.textContent = '获取消息列表'; }
-  };
-  $('aiBatchAll').onclick = () => {
-    B.picked = new Set(B.convs.slice(0, 10).map(c => c.name));
-    renderBatch();
-  };
-  $('aiBatchNone').onclick = () => { B.picked = new Set(); renderBatch(); };
-  $('aiBatchSend').onclick = async () => {
-    if (B.busy) return;
-    const names = pickedNames();
-    const message = $('aiBatchMsg').value.trim();
-    if (!names.length) { toast('先勾选要发送的 HR'); return; }
-    if (!message) { toast('先填写要发送的消息'); return; }
-    const ok = window.confirm(
-      `确认给以下 ${names.length} 位 HR 发送同一条消息？\n\n${names.join('、')}\n\n消息内容：\n${message}`
-    );
-    if (!ok) return;
-    B.busy = true;
-    const b = $('aiBatchSend');
-    b.disabled = true;
-    b.textContent = '发送中…';
-    $('aiBatchStop').classList.remove('hide');
-    const out = $('aiBatchOut');
-    out.classList.remove('hide');
-    out.textContent = `正在逐条发送（${names.length} 位），进度见下方智能体日志…`;
-    try {
-      const r = await bridge.agentBatchSend({
-        names, message, confirm: true,
-        delaySec: Math.max(3, Math.min(120, Number($('aiBatchDelay').value) || 10)),
-      });
-      if (r && r.ok) {
-        out.textContent = `完成：成功 ${r.sent} / ${(r.results || []).length}${r.stopped ? '（已手动停止）' : ''}\n`
-          + (r.results || []).map(x => `  ${x.ok ? '✓' : '×'} ${x.name}${x.why ? ' — ' + x.why : ''}`).join('\n');
-        toast(`批量发送完成：成功 ${r.sent} 位`);
-      } else {
-        out.textContent = (r && r.msg) || '发送失败';
-        toast((r && r.msg) || '发送失败');
-      }
-    } catch (e) { out.textContent = e.message || '发送失败'; }
-    finally {
-      B.busy = false;
+  if ($('aiLearnNow')) {
+    $('aiLearnNow').onclick = async () => {
+      const b = $('aiLearnNow');
+      if (b.disabled) return;
+      b.disabled = true;
+      b.textContent = '总结中…';
+      try {
+        const r = await bridge.agentLearnNow(true);
+        toast((r && r.ok) ? (r.updated ? '已更新对话经验卡' : (r.msg || '暂无可总结内容')) : ((r && r.msg) || '总结失败'));
+      } catch (err) { toast(err.message || '总结失败'); }
       b.disabled = false;
-      b.textContent = '确认发送';
-      $('aiBatchStop').classList.add('hide');
-    }
-  };
-  $('aiBatchStop').onclick = async () => {
-    await bridge.agentBatchStop();
-    toast('已请求停止：当前这条发完就停');
-  };
+      b.textContent = '立即总结';
+      aiRefresh();
+    };
+  }
+
 
   // 面板可见时轻量刷新值守状态
   setInterval(() => {
