@@ -1370,7 +1370,7 @@ async function checkUpdates() {
 }
 
 /* ---------------- 智能体 ---------------- */
-const AI = { state: null, kb: null, loaded: false, sendMode: 1, agreeMode: 1, greetMode: 0, busy: false, pendingCount: null, recent: [] };
+const AI = { state: null, kb: null, loaded: false, sendMode: 1, agreeMode: 1, greetMode: 0, busy: false, pendingCount: null, recent: [], soft: false, pendSig: '', pendDraft: {}, pendNeed: false, memSig: '', recentSig: '', recentOpen: {}, recentDraft: {}, recentNeed: false };
 
 // 关键词输入框下的提示只在「AI 生成」时出现，平时整行不占位
 function kwTip(t) {
@@ -1394,15 +1394,24 @@ function renderAiPending(list) {
   AI.pendingCount = items.length;
   if (prev !== null && items.length > prev) toast(`有 ${items.length} 条 HR 消息需要你确认`);
   if (!box) return;
+  const sig = JSON.stringify(items.map(x => [x.id, x.msg, x.question, x.draft || '']));
+  const focused = box.contains(document.activeElement);
+  // 定时刷新（soft）时只要光标还在这个列表里就绝不重绘，避免把正在写的思路/已展开的编辑框冲掉；
+  // 主动刷新（点发送/忽略后）只有数据变了才重绘，且用 AI.pendDraft 还原还没发的草稿。
+  if (focused && (AI.soft || sig === AI.pendSig)) { AI.pendNeed = true; return; }
+  if (sig === AI.pendSig && box.childElementCount) return;
+  AI.pendSig = sig;
+  AI.pendNeed = false;
   if (!items.length) { box.innerHTML = '<div class="pdempty">暂无待确认的问题</div>'; return; }
   box.innerHTML = items.map(it => {
     const id = escHtml(it.id || '');
+    const val = AI.pendDraft[it.id || ''] != null ? AI.pendDraft[it.id || ''] : (it.idea || '');
     return `<div class="penditem" data-id="${id}">
       <div class="pendhead"><b>${escHtml(it.name || 'HR')}</b>${it.job ? `<span class="pendjob">${escHtml(it.job)}</span>` : ''}</div>
       <div class="pendmsg">HR：${escHtml(it.msg || '')}</div>
       <div class="pendq">${escHtml(it.question || '需要你确认一下')}</div>
       ${it.draft ? `<div class="penddraft">AI 参考：${escHtml(it.draft)}</div>` : ''}
-      <textarea class="pendidea" rows="2" spellcheck="false" placeholder="写你的回复思路（意思 / 条件 / 偏好），AI 会按它组织成发给 HR 的话。比如：这周可以，周三周四都行，优先周三，能自己订票">${escHtml(it.idea || '')}</textarea>
+      <textarea class="pendidea" rows="2" spellcheck="false" placeholder="写你的回复思路（意思 / 条件 / 偏好），AI 会按它组织成发给 HR 的话。比如：这周可以，周三周四都行，优先周三，能自己订票">${escHtml(val)}</textarea>
       <div class="pendbar"><button class="primary sm pend-send">按思路生成并发送</button><button class="ghost sm pend-skip">忽略</button><span class="hint pendtip"></span></div>
     </div>`;
   }).join('');
@@ -1419,9 +1428,10 @@ function renderAiLearn(l) {
   if (out) out.textContent = (l && l.text && String(l.text).trim()) || '还没有足够的对话样本：值守回复几条，或点右上「立即总结」后这里会出现经验卡。';
 }
 
-function aiSetState(st) {
+function aiSetState(st, soft) {
   if (!st || st.ok === false) return;
   AI.state = st;
+  AI.soft = !!soft;
   const badge = $('aiState');
   if (st.watch && st.watch.running) {
     const st2 = st.watch.stats || {};
@@ -1469,13 +1479,17 @@ function aiSetState(st) {
   renderAiPending(st.pending || []);
   renderAiLearn(st.learned || {});
   renderAiMemory(st.memory || []);
-  refreshAiRecent();
+  refreshAiRecent(!!soft);
+  AI.soft = false;
 }
 
 function renderAiMemory(list) {
   const box = $('aiMemoryList');
   if (!box) return;
   const items = Array.isArray(list) ? list : [];
+  const sig = JSON.stringify(items.map(x => x.id));
+  if (sig === AI.memSig && box.childElementCount) return;
+  AI.memSig = sig;
   if (!items.length) { box.innerHTML = '<div class="pdempty">还没有记忆：对话里会自动积累，也可以手动添加或纠正回复</div>'; return; }
   box.innerHTML = items.slice().reverse().map(it => {
     const k = it.kind === 'correction' ? '纠正' : (it.kind === 'learned' ? '自动' : '手动');
@@ -1487,33 +1501,46 @@ function renderAiMemory(list) {
   }).join('');
 }
 
-async function refreshAiRecent() {
+async function refreshAiRecent(soft) {
   const box = $('aiRecentList');
   if (!box || !bridge.agentRecentReplies) return;
   try {
     const r = await bridge.agentRecentReplies(12);
     AI.recent = (r && r.items) || [];
-    renderAiRecent();
+    renderAiRecent(false, soft);
   } catch {}
 }
 
-function renderAiRecent() {
+function renderAiRecent(force, soft) {
   const box = $('aiRecentList');
   if (!box) return;
   const items = AI.recent || [];
+  const sig = JSON.stringify(items.map(x => [x.t, x.reply]));
+  const softFlag = soft === undefined ? AI.soft : !!soft;
+  const focused = box.contains(document.activeElement);
+  if (focused && (softFlag || sig === AI.recentSig)) { AI.recentNeed = true; return; }
+  if (!force && sig === AI.recentSig && box.childElementCount) return;
+  AI.recentSig = sig;
+  AI.recentNeed = false;
   if (!items.length) { box.innerHTML = '<div class="pdempty">还没有自动回复记录</div>'; return; }
   box.innerHTML = items.map((it, i) => {
     const d = it.t ? new Date(it.t) : null;
     const time = d ? `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '';
-    return `<div class="recitem" data-i="${i}">
+    const key = String(it.t || (it.name + '_' + i));
+    const open = !!AI.recentOpen[key];
+    const dr = AI.recentDraft[key] || {};
+    const right = dr.right != null ? dr.right : (it.reply || '');
+    const note = dr.note || '';
+    const resend = !!dr.resend;
+    return `<div class="recitem" data-i="${i}" data-key="${escHtml(key)}">
       <div class="rechead"><b>${escHtml(it.name || 'HR')}</b><span class="recjob">${escHtml(it.job || '')}</span><span class="rectime">${time}</span></div>
       <div class="rechr">HR：${escHtml(String(it.hr || '').slice(0, 140))}</div>
       <div class="recme">我：${escHtml(String(it.reply || '').slice(0, 180))}</div>
       <div class="recbar"><button class="ghost sm rec-edit">纠正</button><span class="hint rectip"></span></div>
-      <div class="recedit hide">
-        <textarea class="recright" rows="2" spellcheck="false" placeholder="正确的回复应该怎么写">${escHtml(it.reply || '')}</textarea>
-        <input class="recnote" placeholder="原因 / 以后注意（可选），比如：直接答复，不要把思路发给 HR" autocomplete="off">
-        <label class="recresend-wrap"><input type="checkbox" class="recresend"> 同时把更正后的回复发给 HR</label>
+      <div class="recedit${open ? '' : ' hide'}">
+        <textarea class="recright" rows="2" spellcheck="false" placeholder="正确的回复应该怎么写">${escHtml(right)}</textarea>
+        <input class="recnote" placeholder="原因 / 以后注意（可选），比如：直接答复，不要把思路发给 HR" autocomplete="off" value="${escHtml(note)}">
+        <label class="recresend-wrap"><input type="checkbox" class="recresend"${resend ? ' checked' : ''}> 同时把更正后的回复发给 HR</label>
         <div class="recbar"><button class="primary sm rec-save">保存纠正</button><button class="ghost sm rec-cancel">取消</button><span class="hint rectip2"></span></div>
       </div>
     </div>`;
@@ -1607,7 +1634,7 @@ function aiFillKb(kb) {
 async function aiRefresh(force) {
   try {
     const st = await bridge.agentState();
-    if (st && st.ok !== false) aiSetState(st);
+    if (st && st.ok !== false) aiSetState(st, force === false);
     if (!AI.loaded || force) {
       const kb = await bridge.agentKb();
       if (kb && !kb.msg) aiFillKb(kb);
@@ -1906,6 +1933,7 @@ function aiBind() {
           const r = await bridge.agentPendingReply(id, idea);
           if (r && r.ok) {
             const sent = String((r && r.text) || '');
+            delete AI.pendDraft[id];
             toast(`已发送给「${(r && r.name) || ''}」${sent ? '：' + sent.slice(0, 26) + (sent.length > 26 ? '…' : '') : ''}`);
             aiRefresh(); return;
           }
@@ -1916,9 +1944,25 @@ function aiBind() {
         btnSend.textContent = '按思路生成并发送';
       } else if (e.target.closest('.pend-skip')) {
         const r = await bridge.agentPendingDismiss(id);
-        if (r && r.ok) { toast('已忽略这条（不会再自动回复它）'); aiRefresh(); }
+        if (r && r.ok) { delete AI.pendDraft[id]; toast('已忽略这条（不会再自动回复它）'); aiRefresh(); }
         else toast((r && r.msg) || '操作失败');
       }
+    });
+    // 记住正在写的思路：定时刷新即使重绘，也不会把用户输入冲掉
+    $('aiPendingList').addEventListener('input', e => {
+      const ta = e.target && e.target.closest ? e.target.closest('.pendidea') : null;
+      if (!ta) return;
+      const it = ta.closest('.penditem');
+      if (it && it.dataset.id) AI.pendDraft[it.dataset.id] = ta.value;
+    });
+    $('aiPendingList').addEventListener('focusout', () => {
+      setTimeout(() => {
+        const b = $('aiPendingList');
+        if (b && AI.pendNeed && !b.contains(document.activeElement)) {
+          AI.pendNeed = false;
+          renderAiPending((AI.state && AI.state.pending) || [], true);
+        }
+      }, 120);
     });
   }
   if ($('aiLearnNow')) {
@@ -1970,8 +2014,17 @@ function aiBind() {
       if (!it) return;
       const edit = card.querySelector('.recedit');
       const tip = card.querySelector('.rectip2');
-      if (e.target.closest('.rec-edit')) { if (edit) edit.classList.toggle('hide'); return; }
-      if (e.target.closest('.rec-cancel')) { if (edit) edit.classList.add('hide'); return; }
+      const key = card.dataset.key || '';
+      if (e.target.closest('.rec-edit')) {
+        if (AI.recentOpen[key]) delete AI.recentOpen[key]; else AI.recentOpen[key] = true;
+        if (edit) edit.classList.toggle('hide');
+        return;
+      }
+      if (e.target.closest('.rec-cancel')) {
+        delete AI.recentOpen[key];
+        if (edit) edit.classList.add('hide');
+        return;
+      }
       const save = e.target.closest('.rec-save');
       if (!save) return;
       const ta = card.querySelector('.recright');
@@ -1984,6 +2037,8 @@ function aiBind() {
       try {
         const r = await bridge.agentCorrectReply({ name: it.name, job: it.job, hr: it.hr, wrong: it.reply, right, note, resend });
         if (r && r.ok) {
+          delete AI.recentOpen[key]; delete AI.recentDraft[key];
+          if (edit) edit.classList.add('hide');
           if (resend && r.resent) toast(`已记住纠正，并把更正后的回复发给「${it.name}」`);
           else if (resend && r.resentMsg) toast(`已记住纠正；补发没成功：${r.resentMsg}`);
           else toast('已记住这条纠正，后续回复会参考');
@@ -1994,6 +2049,31 @@ function aiBind() {
         toast((r && r.msg) || '保存失败');
       } catch (err) { if (tip) tip.textContent = err.message || '保存失败'; }
       save.disabled = false; save.textContent = '保存纠正';
+    });
+    // 记住正在改的纠正内容与展开状态：定时刷新重绘后仍保留输入和编辑框
+    $('aiRecentList').addEventListener('input', e => {
+      const card = e.target && e.target.closest ? e.target.closest('.recitem') : null;
+      if (!card) return;
+      const key = card.dataset.key || '';
+      const dr = AI.recentDraft[key] || (AI.recentDraft[key] = {});
+      if (e.target.classList.contains('recright')) dr.right = e.target.value;
+      else if (e.target.classList.contains('recnote')) dr.note = e.target.value;
+    });
+    $('aiRecentList').addEventListener('change', e => {
+      const card = e.target && e.target.closest ? e.target.closest('.recitem') : null;
+      if (!card || !e.target.classList.contains('recresend')) return;
+      const key = card.dataset.key || '';
+      const dr = AI.recentDraft[key] || (AI.recentDraft[key] = {});
+      dr.resend = !!e.target.checked;
+    });
+    $('aiRecentList').addEventListener('focusout', () => {
+      setTimeout(() => {
+        const b = $('aiRecentList');
+        if (b && AI.recentNeed && !b.contains(document.activeElement)) {
+          AI.recentNeed = false;
+          renderAiRecent(true);
+        }
+      }, 120);
     });
   }
 

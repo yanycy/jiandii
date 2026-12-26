@@ -132,6 +132,31 @@ app.whenReady().then(async () => {
       && rec.calls.length === 1 && rec.calls[0].name === '刘女士' && rec.calls[0].right.includes('三班倒和夜班我这边可以接受')
       && rec.calls[0].note.includes('不要把思路') && rec.calls[0].resend === true && /已记住纠正/.test(rec.toast), rec);
 
+  // 定时刷新不打断输入（回归：文本框自动收起 / 清空）
+  const keep = await js(`(async () => {
+    window.__setPending([{ id: 'p-keep', name: '王先生', job: '实施实习', msg: '能来面试吗', question: '面试时间确认', draft: '可以的' }]);
+    await aiRefresh(true);
+    await new Promise(r => setTimeout(r, 300));
+    const ta = document.querySelector('#aiPendingList .pendidea');
+    ta.focus(); ta.value = '这周可以，优先周三'; ta.dispatchEvent(new Event('input', { bubbles: true }));
+    await aiRefresh(false);
+    await new Promise(r => setTimeout(r, 250));
+    const ta2 = document.querySelector('#aiPendingList .pendidea');
+    const pKeep = { val: ta2 ? ta2.value : null, focused: document.activeElement === ta2 };
+    const card = document.querySelector('#aiRecentList .recitem');
+    card.querySelector('.rec-edit').click();
+    const rt = card.querySelector('.recright');
+    rt.focus(); rt.value = '更正后的回复'; rt.dispatchEvent(new Event('input', { bubbles: true }));
+    await aiRefresh(false);
+    await new Promise(r => setTimeout(r, 250));
+    const card2 = document.querySelector('#aiRecentList .recitem');
+    const pEdit = { open: !card2.querySelector('.recedit').classList.contains('hide'), val: card2.querySelector('.recright').value, focused: document.activeElement === card2.querySelector('.recright') };
+    return { pKeep, pEdit };
+  })()`);
+  ck('定时刷新不打断输入：待确认思路与最近回复编辑框保持内容/焦点/展开状态',
+    keep && keep.pKeep.val === '这周可以，优先周三' && keep.pKeep.focused === true
+      && keep.pEdit.open === true && keep.pEdit.val === '更正后的回复' && keep.pEdit.focused === true, keep);
+
   // 对话学习卡片
   const l = await js(`({
     hint: $('aiLearnHint')?.textContent,
