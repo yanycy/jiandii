@@ -1014,6 +1014,9 @@ ipcMain.handle('agent:diag', () => AGENT.diag());
 ipcMain.handle('agent:pendingSend', async (e, id, text) => {
   try { return await AGENT.pendingSend(id, text); } catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
 });
+ipcMain.handle('agent:pendingReply', async (e, id, idea) => {
+  try { return await AGENT.pendingReply(id, idea); } catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
+});
 ipcMain.handle('agent:pendingDismiss', (e, id) => {
   try { return AGENT.pendingDismiss(id); } catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
 });

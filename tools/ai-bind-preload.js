@@ -1,5 +1,5 @@
 // 值守按钮绑定自测用：最小 mock，记录 agentStart/agentScan/待确认/学习 调用
-const calls = { start: 0, scan: 0, diag: 0, cfgSave: [], pendingSend: [], pendingDismiss: [], learnNow: 0 };
+const calls = { start: 0, scan: 0, diag: 0, cfgSave: [], pendingSend: [], pendingReply: [], pendingDismiss: [], learnNow: 0 };
 let pending = [
   { id: 'p1', name: '陈女士', job: '小程序开发实习生｜160-200元/天｜上海｜易题咨询', msg: '明天下午三点方便来公司面试吗？', question: 'HR 约明天下午 3 点线下面试，你方便吗？', draft: '明天下午可以的，请问具体地址是？', at: 1798170000000 },
 ];
@@ -39,6 +39,12 @@ const base = {
     if (id === 'p-fail') return { ok: false, msg: '打开会话失败（CLICK_NO_EFFECT）' };
     pending = pending.filter(x => x.id !== id);
     return { ok: true, name: '陈女士' };
+  },
+  agentPendingReply: async (id, idea) => {
+    calls.pendingReply.push({ id, idea });
+    if (id === 'p-fail') return { ok: false, msg: '打开会话失败（CLICK_NO_EFFECT）' };
+    pending = pending.filter(x => x.id !== id);
+    return { ok: true, name: '陈女士', text: '明天下午三点可以，麻烦发下具体地址' };
   },
   agentPendingDismiss: async id => { calls.pendingDismiss.push(id); pending = pending.filter(x => x.id !== id); return { ok: true, removed: 1 }; },
   agentLearnNow: async () => { calls.learnNow++; return { ok: true, updated: true, count: 8, at: Date.now(), text: learned.text }; },

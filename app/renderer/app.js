@@ -1389,7 +1389,7 @@ function renderAiPending(list) {
     badge.textContent = items.length > 99 ? '99+' : String(items.length);
     badge.classList.toggle('hide', !items.length);
   }
-  if (hint) hint.textContent = items.length ? `${items.length} 条待确认 · 改完点发送即可` : '有需要你拍板的问题时会出现在这里';
+  if (hint) hint.textContent = items.length ? `${items.length} 条待确认 · 写回复思路，AI 生成具体回复并发送` : '有需要你拍板的问题时会出现在这里';
   const prev = AI.pendingCount;
   AI.pendingCount = items.length;
   if (prev !== null && items.length > prev) toast(`有 ${items.length} 条 HR 消息需要你确认`);
@@ -1401,8 +1401,9 @@ function renderAiPending(list) {
       <div class="pendhead"><b>${escHtml(it.name || 'HR')}</b>${it.job ? `<span class="pendjob">${escHtml(it.job)}</span>` : ''}</div>
       <div class="pendmsg">HR：${escHtml(it.msg || '')}</div>
       <div class="pendq">${escHtml(it.question || '需要你确认一下')}</div>
-      <textarea class="pendtext" rows="2" spellcheck="false" placeholder="直接写你要回给他的话（可改上面的建议）">${escHtml(it.draft || '')}</textarea>
-      <div class="pendbar"><button class="primary sm pend-send">发送</button><button class="ghost sm pend-skip">忽略</button><span class="hint pendtip"></span></div>
+      ${it.draft ? `<div class="penddraft">AI 参考：${escHtml(it.draft)}</div>` : ''}
+      <textarea class="pendidea" rows="2" spellcheck="false" placeholder="写你的回复思路（意思 / 条件 / 偏好），AI 会按它组织成发给 HR 的话。比如：这周可以，周三周四都行，优先周三，能自己订票">${escHtml(it.idea || '')}</textarea>
+      <div class="pendbar"><button class="primary sm pend-send">按思路生成并发送</button><button class="ghost sm pend-skip">忽略</button><span class="hint pendtip"></span></div>
     </div>`;
   }).join('');
 }
@@ -1845,20 +1846,24 @@ function aiBind() {
       const tip = item.querySelector('.pendtip');
       const btnSend = e.target.closest('.pend-send');
       if (btnSend) {
-        const ta = item.querySelector('.pendtext');
-        const text = String((ta && ta.value) || '').trim();
-        if (!text) { if (tip) tip.textContent = '先写要回复的内容'; return; }
+        const ta = item.querySelector('.pendidea');
+        const idea = String((ta && ta.value) || '').trim();
+        if (!idea) { if (tip) tip.textContent = '先写下你的回复思路（比如：这周可以，优先周三周四）'; return; }
         btnSend.disabled = true;
-        btnSend.textContent = '发送中…';
-        if (tip) tip.textContent = '正在打开会话并发送…';
+        btnSend.textContent = 'AI 生成中…';
+        if (tip) tip.textContent = '正在按你的思路生成回复并发送…';
         try {
-          const r = await bridge.agentPendingSend(id, text);
-          if (r && r.ok) { toast(`已发送给「${(r && r.name) || ''}」`); aiRefresh(); return; }
+          const r = await bridge.agentPendingReply(id, idea);
+          if (r && r.ok) {
+            const sent = String((r && r.text) || '');
+            toast(`已发送给「${(r && r.name) || ''}」${sent ? '：' + sent.slice(0, 26) + (sent.length > 26 ? '…' : '') : ''}`);
+            aiRefresh(); return;
+          }
           if (tip) tip.textContent = (r && r.msg) || '发送失败';
           toast((r && r.msg) || '发送失败');
         } catch (err) { if (tip) tip.textContent = err.message || '发送失败'; }
         btnSend.disabled = false;
-        btnSend.textContent = '发送';
+        btnSend.textContent = '按思路生成并发送';
       } else if (e.target.closest('.pend-skip')) {
         const r = await bridge.agentPendingDismiss(id);
         if (r && r.ok) { toast('已忽略这条（不会再自动回复它）'); aiRefresh(); }

@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('api', {
   agentScan: () => ipcRenderer.invoke('agent:scan'),
   agentDiag: () => ipcRenderer.invoke('agent:diag'),
   agentPendingSend: (id, text) => ipcRenderer.invoke('agent:pendingSend', id, text),
+  agentPendingReply: (id, idea) => ipcRenderer.invoke('agent:pendingReply', id, idea),
   agentPendingDismiss: id => ipcRenderer.invoke('agent:pendingDismiss', id),
   agentLearnNow: force => ipcRenderer.invoke('agent:learnNow', force),
   agentUpload: () => ipcRenderer.invoke('agent:upload'),

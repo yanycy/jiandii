@@ -53,32 +53,34 @@ app.whenReady().then(async () => {
     items: document.querySelectorAll('#aiPendingList .penditem').length,
     name: document.querySelector('#aiPendingList .pendhead b')?.textContent,
     q: document.querySelector('#aiPendingList .pendq')?.textContent,
-    draft: document.querySelector('#aiPendingList .pendtext')?.value,
+    draft: document.querySelector('#aiPendingList .penddraft')?.textContent,
+    idea: document.querySelector('#aiPendingList .pendidea')?.value,
     badge: $('aiTabBadge')?.textContent, badgeHidden: $('aiTabBadge')?.classList.contains('hide'),
     hint: $('aiPendingHint')?.textContent,
   })`);
-  ck('需要你确认卡片渲染（HR/问题/建议草稿/角标）',
-    p && p.card && p.items === 1 && p.name === '陈女士' && p.q.includes('面试') && p.draft.includes('明天下午')
-      && p.badge === '1' && p.badgeHidden === false && /1 条待确认/.test(p.hint), p);
+  ck('需要你确认卡片渲染（HR/问题/AI参考/思路输入框/角标）',
+    p && p.card && p.items === 1 && p.name === '陈女士' && p.q.includes('面试') && String(p.draft).includes('明天下午')
+      && p.idea === '' && p.badge === '1' && p.badgeHidden === false && /1 条待确认/.test(p.hint) && /AI 生成/.test(p.hint), p);
 
   const ps = await js(`(async () => {
-    const ta = document.querySelector('#aiPendingList .pendtext');
-    ta.value = '明天下午 3 点可以的，麻烦发下地址';
+    const ta = document.querySelector('#aiPendingList .pendidea');
+    ta.value = '明天下午 3 点可以，让他发地址';
     document.querySelector('#aiPendingList .pend-send').click();
     await new Promise(r => setTimeout(r, 600));
-    return { calls: window.__aiCalls.pendingSend, toast: $('toast').textContent,
+    return { calls: window.__aiCalls.pendingReply, toast: $('toast').textContent,
       items: document.querySelectorAll('#aiPendingList .penditem').length, badgeHidden: $('aiTabBadge').classList.contains('hide') };
   })()`);
-  ck('改好建议后点发送：带 id 与文本调用 agentPendingSend，发完列表清空',
-    ps && ps.calls.length === 1 && ps.calls[0].id === 'p1' && ps.calls[0].text === '明天下午 3 点可以的，麻烦发下地址'
-      && ps.items === 0 && ps.badgeHidden === true, ps);
+  ck('写思路后点发送：调用 agentPendingReply（带 id 与思路），发完列表清空并提示生成的回复',
+    ps && ps.calls.length === 1 && ps.calls[0].id === 'p1' && ps.calls[0].idea === '明天下午 3 点可以，让他发地址'
+      && ps.items === 0 && ps.badgeHidden === true && /明天下午三点可以/.test(ps.toast), ps);
 
   // 发送失败的提示 + 忽略
   const pd = await js(`(async () => {
     window.__setPending([{ id: 'p-fail', name: '李先生', job: '前端实习', msg: '能来面试吗', question: '面试时间确认', draft: '可以的' }]);
     await aiRefresh(true);
     await new Promise(r => setTimeout(r, 300));
-    const failText = document.querySelector('#aiPendingList .pendtext').value;
+    document.querySelector('#aiPendingList .pendidea').value = '可以';
+    const failText = document.querySelector('#aiPendingList .pendidea').value;
     document.querySelector('#aiPendingList .pend-send').click();
     await new Promise(r => setTimeout(r, 500));
     const tip = document.querySelector('#aiPendingList .pendtip')?.textContent || '';
@@ -88,7 +90,7 @@ app.whenReady().then(async () => {
     return { failText, tip, stillThere, dismiss: window.__aiCalls.pendingDismiss, items: document.querySelectorAll('#aiPendingList .penditem').length };
   })()`);
   ck('发送失败保留该项并显示原因；点忽略调用 agentPendingDismiss 并移除',
-    pd && pd.failText === '可以的' && /打开会话失败/.test(pd.tip) && pd.stillThere === 1
+    pd && pd.failText === '可以' && /打开会话失败/.test(pd.tip) && pd.stillThere === 1
       && pd.dismiss.includes('p-fail') && pd.items === 0, pd);
 
   // 对话学习卡片

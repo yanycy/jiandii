@@ -4502,6 +4502,7 @@ export const agentApi = {
   diag: Agt.agentDiag,
   status: Agt.agentWatchStatus,
   pendingSend: Agt.agentPendingSend,
+  pendingReply: Agt.agentPendingReply,
   pendingDismiss: Agt.agentPendingDismiss,
   learnNow: Agt.agentLearnNow,
 };
