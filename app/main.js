@@ -1020,6 +1020,13 @@ ipcMain.handle('agent:pendingReply', async (e, id, idea) => {
 ipcMain.handle('agent:pendingDismiss', (e, id) => {
   try { return AGENT.pendingDismiss(id); } catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
 });
+ipcMain.handle('agent:memoryList', () => { try { return { ok: true, items: AGENT.memoryList() }; } catch (e) { return { ok: false, msg: e.message, items: [] }; } });
+ipcMain.handle('agent:memoryAdd', (e, text) => { try { return AGENT.memoryAdd(text); } catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; } });
+ipcMain.handle('agent:memoryDel', (e, id) => { try { return AGENT.memoryDel(id); } catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; } });
+ipcMain.handle('agent:recentReplies', (e, limit) => { try { return { ok: true, items: AGENT.recentReplies(limit) }; } catch (err) { return { ok: false, msg: (err && err.message) || String(err), items: [] }; } });
+ipcMain.handle('agent:correctReply', async (e, input) => {
+  try { return await AGENT.correctReply(input || {}); } catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
+});
 ipcMain.handle('agent:learnNow', async (e, force) => {
   try { return await AGENT.learnNow(!!force); } catch (err) { return { ok: false, msg: (err && err.message) || String(err) }; }
 });

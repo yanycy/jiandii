@@ -1298,3 +1298,32 @@ html[data-theme="light"] .mbox{box-shadow:0 26px 60px -28px rgba(30,48,60,.35)}
 .pendbar .primary:disabled{opacity:.55;cursor:not-allowed}
 .pdempty{font-size:11.5px;color:var(--txt3)}
 .ailearn{white-space:pre-wrap;font-size:12px;line-height:1.75;color:var(--txt2);background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:9px 11px;max-height:220px;overflow-y:auto}
+
+/* 长期记忆 + 最近回复纠正 */
+.aimemadd{display:flex;gap:8px;margin-bottom:10px}
+.aimemadd input{flex:1;height:32px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--txt);padding:0 10px;font-size:12px;outline:none;font-family:inherit}
+.aimemadd input:focus{border-color:var(--acc)}
+.aimemadd .ghost{width:auto;height:32px;padding:0 14px;flex:none;cursor:pointer}
+.memitem{display:flex;align-items:flex-start;gap:8px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);margin-bottom:6px}
+.memkind{flex:none;font-size:10px;line-height:1;padding:3px 5px;border-radius:5px;background:var(--panel2);color:var(--txt3);border:1px solid var(--line);margin-top:2px}
+.memkind.correction{color:var(--acc);border-color:var(--acc);background:var(--acc-bg)}
+.memtext{flex:1;font-size:12px;line-height:1.6;color:var(--txt);word-break:break-word}
+.memitem .mem-del{flex:none;margin-top:1px}
+.recitem{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:9px 11px;margin-bottom:8px}
+.rechead{display:flex;align-items:center;gap:8px;margin-bottom:4px;min-width:0}
+.rechead b{font-size:12.5px;color:var(--txt);flex:none}
+.recjob{font-size:11px;color:var(--txt3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.rectime{font-size:11px;color:var(--txt3);flex:none}
+.rechr{font-size:11.5px;color:var(--txt3);line-height:1.6;margin-bottom:3px;word-break:break-word}
+.recme{font-size:12px;color:var(--txt);line-height:1.65;background:var(--bg2);border-left:2px solid var(--acc);border-radius:0 6px 6px 0;padding:6px 9px;word-break:break-word}
+.recbar{display:flex;align-items:center;gap:8px;margin-top:7px;flex-wrap:wrap}
+.recbar .ghost,.recbar .primary{width:auto;height:28px;padding:0 13px;font-size:11.5px;border-radius:8px;flex:none;cursor:pointer;font-family:inherit}
+.recbar .primary{border:0;background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;font-weight:600}
+.recbar .primary:disabled{opacity:.55;cursor:not-allowed}
+.recedit{margin-top:8px;border-top:1px dashed var(--line);padding-top:8px}
+.recright,.recnote{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;background:var(--bg2);color:var(--txt);font-size:12px;line-height:1.6;font-family:inherit;padding:7px 9px;outline:none;margin-bottom:6px}
+.recright{resize:vertical;min-height:52px}
+.recright:focus,.recnote:focus{border-color:var(--acc)}
+.recnote{height:32px;padding:0 9px}
+.recresend-wrap{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--txt2);cursor:pointer;margin-bottom:2px}
+.recresend-wrap input{accent-color:var(--acc)}

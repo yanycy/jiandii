@@ -93,6 +93,45 @@ app.whenReady().then(async () => {
     pd && pd.failText === '可以' && /打开会话失败/.test(pd.tip) && pd.stillThere === 1
       && pd.dismiss.includes('p-fail') && pd.items === 0, pd);
 
+  // 长期记忆：渲染 + 手动添加 + 删除
+  const mem = await js(`(async () => {
+    const before = { n: document.querySelectorAll('#aiMemoryList .memitem').length, text: document.querySelector('#aiMemoryList .memitem .memtext')?.textContent || '', kind: document.querySelector('#aiMemoryList .memkind')?.textContent || '' };
+    $('aiMemoryInput').value = '可以接受深圳坐班';
+    $('aiMemoryAddBtn').click();
+    await new Promise(r => setTimeout(r, 500));
+    const afterAdd = { calls: window.__aiCalls.memAdd, n: document.querySelectorAll('#aiMemoryList .memitem').length, toast: $('toast').textContent };
+    document.querySelector('#aiMemoryList .memitem .mem-del').click();
+    await new Promise(r => setTimeout(r, 500));
+    const afterDel = { calls: window.__aiCalls.memDel, n: document.querySelectorAll('#aiMemoryList .memitem').length };
+    return { before, afterAdd, afterDel };
+  })()`);
+  ck('长期记忆卡片：渲染已有记忆，手动添加/删除调用接口并刷新列表',
+    mem && mem.before.n === 1 && mem.before.text.includes('三班倒') && mem.before.kind === '自动'
+      && mem.afterAdd.calls.includes('可以接受深圳坐班') && mem.afterAdd.n === 2 && /已记住/.test(mem.afterAdd.toast)
+      && mem.afterDel.calls.length === 1 && mem.afterDel.n === 1, mem);
+
+  // 最近回复 + 纠正入口
+  const rec = await js(`(async () => {
+    const rows = [...document.querySelectorAll('#aiRecentList .recitem')];
+    const first = { n: rows.length, head: rows[0]?.querySelector('.rechead b')?.textContent, hr: rows[0]?.querySelector('.rechr')?.textContent, me: rows[0]?.querySelector('.recme')?.textContent, editHidden: rows[0]?.querySelector('.recedit')?.classList.contains('hide') };
+    rows[0].querySelector('.rec-edit').click();
+    await new Promise(r => setTimeout(r, 100));
+    const opened = !rows[0].querySelector('.recedit').classList.contains('hide');
+    const ta = rows[0].querySelector('.recright');
+    const prefill = ta.value;
+    ta.value = '三班倒和夜班我这边可以接受，想确认下是必须在深圳办公室坐班吗？';
+    rows[0].querySelector('.recnote').value = '直接答复，不要把思路发给 HR';
+    rows[0].querySelector('.recresend').checked = true;
+    rows[0].querySelector('.rec-save').click();
+    await new Promise(r => setTimeout(r, 700));
+    return { first, opened, prefill, calls: window.__aiCalls.correct, toast: $('toast').textContent };
+  })()`);
+  ck('最近回复列表 + 纠正：展开编辑、保存纠正调用 agentCorrectReply（带原回复/正确回复/原因/重发）',
+    rec && rec.first.n === 2 && rec.first.head === '刘女士' && /三班倒/.test(rec.first.hr) && /先问清/.test(rec.first.me)
+      && rec.first.editHidden === true && rec.opened === true && /先问清/.test(rec.prefill)
+      && rec.calls.length === 1 && rec.calls[0].name === '刘女士' && rec.calls[0].right.includes('三班倒和夜班我这边可以接受')
+      && rec.calls[0].note.includes('不要把思路') && rec.calls[0].resend === true && /已记住纠正/.test(rec.toast), rec);
+
   // 对话学习卡片
   const l = await js(`({
     hint: $('aiLearnHint')?.textContent,

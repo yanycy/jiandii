@@ -481,6 +481,24 @@
               <div class="ailearn" id="aiLearnOut"></div>
             </div>
           </div>
+
+          <div class="aigrid">
+            <div class="aicard full" id="aiMemoryCard">
+              <h4>长期记忆 <span class="hint" id="aiMemoryHint">自动从对话提炼 + 你纠正过的内容，回复时会参考</span></h4>
+              <div class="aimemadd">
+                <input id="aiMemoryInput" placeholder="手动添加一条记忆，比如：能接受三班倒和夜班，可接受深圳坐班" autocomplete="off">
+                <button class="ghost sm" id="aiMemoryAddBtn">添加</button>
+              </div>
+              <div id="aiMemoryList"><div class="pdempty">还没有记忆：对话里会自动积累，也可以手动添加或纠正回复</div></div>
+            </div>
+          </div>
+
+          <div class="aigrid">
+            <div class="aicard full" id="aiRecentCard">
+              <h4>最近回复 <span class="hint" id="aiRecentHint">发现回得不对可以纠正，AI 会记住并在以后避免</span><button class="link sm right" id="aiRecentRefresh">刷新</button></h4>
+              <div id="aiRecentList"><div class="pdempty">还没有自动回复记录</div></div>
+            </div>
+          </div>
         </section>
 
 

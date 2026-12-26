@@ -4505,6 +4505,11 @@ export const agentApi = {
   pendingReply: Agt.agentPendingReply,
   pendingDismiss: Agt.agentPendingDismiss,
   learnNow: Agt.agentLearnNow,
+  memoryList: Agt.agentMemoryList,
+  memoryAdd: Agt.agentMemoryAdd,
+  memoryDel: Agt.agentMemoryDel,
+  recentReplies: Agt.agentRecentReplies,
+  correctReply: Agt.agentCorrectReply,
 };
 
 /**

@@ -1370,7 +1370,7 @@ async function checkUpdates() {
 }
 
 /* ---------------- 智能体 ---------------- */
-const AI = { state: null, kb: null, loaded: false, sendMode: 1, agreeMode: 1, greetMode: 0, busy: false, pendingCount: null };
+const AI = { state: null, kb: null, loaded: false, sendMode: 1, agreeMode: 1, greetMode: 0, busy: false, pendingCount: null, recent: [] };
 
 // 关键词输入框下的提示只在「AI 生成」时出现，平时整行不占位
 function kwTip(t) {
@@ -1468,6 +1468,56 @@ function aiSetState(st) {
   if (agreeChips) agreeChips.querySelectorAll('button').forEach(b => b.classList.toggle('on', Number(b.dataset.agree) === AI.agreeMode));
   renderAiPending(st.pending || []);
   renderAiLearn(st.learned || {});
+  renderAiMemory(st.memory || []);
+  refreshAiRecent();
+}
+
+function renderAiMemory(list) {
+  const box = $('aiMemoryList');
+  if (!box) return;
+  const items = Array.isArray(list) ? list : [];
+  if (!items.length) { box.innerHTML = '<div class="pdempty">还没有记忆：对话里会自动积累，也可以手动添加或纠正回复</div>'; return; }
+  box.innerHTML = items.slice().reverse().map(it => {
+    const k = it.kind === 'correction' ? '纠正' : (it.kind === 'learned' ? '自动' : '手动');
+    return `<div class="memitem" data-id="${escHtml(it.id)}">
+      <span class="memkind ${escHtml(it.kind || '')}">${k}</span>
+      <span class="memtext">${escHtml(it.text || '')}</span>
+      <button class="link sm mem-del" title="删除这条记忆">删除</button>
+    </div>`;
+  }).join('');
+}
+
+async function refreshAiRecent() {
+  const box = $('aiRecentList');
+  if (!box || !bridge.agentRecentReplies) return;
+  try {
+    const r = await bridge.agentRecentReplies(12);
+    AI.recent = (r && r.items) || [];
+    renderAiRecent();
+  } catch {}
+}
+
+function renderAiRecent() {
+  const box = $('aiRecentList');
+  if (!box) return;
+  const items = AI.recent || [];
+  if (!items.length) { box.innerHTML = '<div class="pdempty">还没有自动回复记录</div>'; return; }
+  box.innerHTML = items.map((it, i) => {
+    const d = it.t ? new Date(it.t) : null;
+    const time = d ? `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '';
+    return `<div class="recitem" data-i="${i}">
+      <div class="rechead"><b>${escHtml(it.name || 'HR')}</b><span class="recjob">${escHtml(it.job || '')}</span><span class="rectime">${time}</span></div>
+      <div class="rechr">HR：${escHtml(String(it.hr || '').slice(0, 140))}</div>
+      <div class="recme">我：${escHtml(String(it.reply || '').slice(0, 180))}</div>
+      <div class="recbar"><button class="ghost sm rec-edit">纠正</button><span class="hint rectip"></span></div>
+      <div class="recedit hide">
+        <textarea class="recright" rows="2" spellcheck="false" placeholder="正确的回复应该怎么写">${escHtml(it.reply || '')}</textarea>
+        <input class="recnote" placeholder="原因 / 以后注意（可选），比如：直接答复，不要把思路发给 HR" autocomplete="off">
+        <label class="recresend-wrap"><input type="checkbox" class="recresend"> 同时把更正后的回复发给 HR</label>
+        <div class="recbar"><button class="primary sm rec-save">保存纠正</button><button class="ghost sm rec-cancel">取消</button><span class="hint rectip2"></span></div>
+      </div>
+    </div>`;
+  }).join('');
 }
 
 function aiFillCfg(st) {
@@ -1885,6 +1935,66 @@ function aiBind() {
       b.textContent = '立即总结';
       aiRefresh();
     };
+  }
+
+  // 长期记忆：手动添加 / 删除
+  if ($('aiMemoryAddBtn')) {
+    const addMem = async () => {
+      const inp = $('aiMemoryInput');
+      const t = String((inp && inp.value) || '').trim();
+      if (!t) { toast('先写要记住的内容'); return; }
+      const r = await bridge.agentMemoryAdd(t);
+      if (r && r.ok) { if (inp) inp.value = ''; toast('已记住'); aiRefresh(); }
+      else toast((r && r.msg) || '添加失败');
+    };
+    $('aiMemoryAddBtn').onclick = addMem;
+    $('aiMemoryInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addMem(); } });
+  }
+  if ($('aiMemoryList')) {
+    $('aiMemoryList').addEventListener('click', async e => {
+      const del = e.target.closest('.mem-del');
+      if (!del) return;
+      const item = del.closest('.memitem');
+      const id = item && item.dataset.id;
+      if (!id) return;
+      const r = await bridge.agentMemoryDel(id);
+      if (r && r.ok) { toast('已删除这条记忆'); aiRefresh(); }
+    });
+  }
+  if ($('aiRecentRefresh')) $('aiRecentRefresh').onclick = () => refreshAiRecent();
+  if ($('aiRecentList')) {
+    $('aiRecentList').addEventListener('click', async e => {
+      const card = e.target.closest('.recitem');
+      if (!card) return;
+      const it = (AI.recent || [])[Number(card.dataset.i)];
+      if (!it) return;
+      const edit = card.querySelector('.recedit');
+      const tip = card.querySelector('.rectip2');
+      if (e.target.closest('.rec-edit')) { if (edit) edit.classList.toggle('hide'); return; }
+      if (e.target.closest('.rec-cancel')) { if (edit) edit.classList.add('hide'); return; }
+      const save = e.target.closest('.rec-save');
+      if (!save) return;
+      const ta = card.querySelector('.recright');
+      const right = String((ta && ta.value) || '').trim();
+      if (!right) { if (tip) tip.textContent = '先写正确的回复'; return; }
+      const note = String((card.querySelector('.recnote') || {}).value || '').trim();
+      const resend = !!(card.querySelector('.recresend') || {}).checked;
+      save.disabled = true; save.textContent = resend ? '保存并发送中…' : '保存中…';
+      if (tip) tip.textContent = resend ? '正在保存并补发给 HR…' : '正在保存…';
+      try {
+        const r = await bridge.agentCorrectReply({ name: it.name, job: it.job, hr: it.hr, wrong: it.reply, right, note, resend });
+        if (r && r.ok) {
+          if (resend && r.resent) toast(`已记住纠正，并把更正后的回复发给「${it.name}」`);
+          else if (resend && r.resentMsg) toast(`已记住纠正；补发没成功：${r.resentMsg}`);
+          else toast('已记住这条纠正，后续回复会参考');
+          aiRefresh();
+          return;
+        }
+        if (tip) tip.textContent = (r && r.msg) || '保存失败';
+        toast((r && r.msg) || '保存失败');
+      } catch (err) { if (tip) tip.textContent = err.message || '保存失败'; }
+      save.disabled = false; save.textContent = '保存纠正';
+    });
   }
 
 
